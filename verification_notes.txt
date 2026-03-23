@@ -1,0 +1,45 @@
+RICSA AI Voice Receptionist - Verification Notes
+=================================================
+
+1. Main Platform (/) - VERIFIED
+   - Header with RC logo, RICSA AI branding, AI Online status indicator
+   - Language selector (English / Malayalam) working
+   - AI Avatar with microphone icon, voice rings animation ready
+   - Green call button visible and prominent
+   - Call timer, status text area present
+   - Sidebar with 3 tabs: Call History, Showroom Info, Embed
+
+2. Showroom Info Tab - VERIFIED
+   - Manama Branch with address and phone numbers
+   - Muharraq Branch with address and phone number
+   - About Riffa Cars section
+   - Connect With Us (website + Instagram links)
+   - Brands Available list
+
+3. Embed Tab - VERIFIED
+   - Shows embed code with correct URL
+   - Copy Embed Code button
+   - Preview description
+   - Link to embed demo
+
+4. Embed Demo (/embed-demo) - VERIFIED
+   - Sample Riffa Cars website with hero, features, CTA sections
+   - Widget FAB button (floating action button) in bottom-right
+   - Widget panel opens on click with:
+     - RC logo, RICSA AI branding
+     - Close button
+     - AI Avatar with microphone
+     - Call button (green)
+     - Language selector (EN/ML)
+     - "Powered by RICSA AI" footer
+
+5. API Endpoints - VERIFIED
+   - GET /api/health - returns OK
+   - POST /api/chat - AI responds correctly
+   - GET /api/call-logs - returns empty logs
+   - WebSocket /ws/voice/{session_id} - ready
+
+6. Backend AI Integration - VERIFIED
+   - OpenAI-compatible API with gemini-2.5-flash model
+   - RICSA AI system prompt loaded correctly
+   - Responds in character as professional sales executive

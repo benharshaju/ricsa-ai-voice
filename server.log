@@ -1,0 +1,4 @@
+  File "/home/ubuntu/ricsa_voice_platform/backend/server.py", line 68
+    - Specialty: Bahrain's most trusted multi-branded certified used car showroom
+                        ^
+SyntaxError: unterminated string literal (detected at line 68)
