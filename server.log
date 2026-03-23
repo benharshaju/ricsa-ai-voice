@@ -1,4 +1,25 @@
-  File "/home/ubuntu/ricsa_voice_platform/backend/server.py", line 68
-    - Specialty: Bahrain's most trusted multi-branded certified used car showroom
-                        ^
-SyntaxError: unterminated string literal (detected at line 68)
+INFO:     Started server process [3947]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:53266 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47074 - "GET / HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47090 - "GET /js/tts-utils.js HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47082 - "GET /css/styles.css HTTP/1.1" 304 Not Modified
+INFO:     10.245.147.1:47100 - "GET /js/app.js HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47108 - "GET /api/call-logs HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47054 - "POST /api/chat HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47702 - "HEAD / HTTP/1.1" 405 Method Not Allowed
+INFO:     10.245.147.1:47710 - "GET / HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47720 - "GET / HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47722 - "GET /js/app.js HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47730 - "GET /css/styles.css HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47732 - "GET /js/tts-utils.js HTTP/1.1" 200 OK
+INFO:     10.245.147.1:47740 - "GET /api/call-logs HTTP/1.1" 200 OK
+INFO:     10.245.147.1:39552 - "HEAD / HTTP/1.1" 405 Method Not Allowed
+INFO:     10.245.147.1:39554 - "GET / HTTP/1.1" 200 OK
+INFO:     10.245.147.1:42984 - "GET / HTTP/1.1" 200 OK
+INFO:     10.245.147.1:42988 - "GET /js/app.js HTTP/1.1" 200 OK
+INFO:     10.245.147.1:42994 - "GET /css/styles.css HTTP/1.1" 200 OK
+INFO:     10.245.147.1:43006 - "GET /js/tts-utils.js HTTP/1.1" 200 OK
+INFO:     10.245.147.1:43020 - "GET /api/call-logs HTTP/1.1" 200 OK

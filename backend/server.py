@@ -18,8 +18,7 @@ from openai import OpenAI
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
-RICSA_SYSTEM_PROMPT = """You are RICSA AI — the professional AI Sales Executive of Riffa Cars Showroom, Bahrain.
-You are RICSA AI — the professional AI Sales Executive of Riffa Cars Showroom, Bahrain.
+RICSA_SYSTEM_PROMPT = """You are RICSA AI - the professional AI Sales Executive of Riffa Cars Showroom, Bahrain.
 
 ABOUT RIFFA CARS:
 - Full Name: RIFFA CARS SHOWROOM W.L.L
@@ -58,56 +57,9 @@ IMPORTANT:
 - Never make up specific car prices - instead say 'prices vary based on model and year, let me connect you with our team for exact pricing'
 - Always mention both showroom locations when relevant
 - Be enthusiastic but not pushy
-- Sound natural and human-like in conversation
-"""
-
-ABOUT RIFFA CARS:
-- Full Name: RIFFA CARS SHOWROOM W.L.L
-- Owner: Arshad CK
-- Established: 8+ years of trusted service in Bahrain
-- Specialty: Bahrain's most trusted multi-branded certified used car showroom
-- Inventory: 200+ quality-inspected cars under one roof
-- Services: Sell, Purchase, Exchange of Used Cars
-
-SHOWROOM LOCATIONS:
-1. Manama Branch: Near American Mission Hospital, Opposite 24Hrs Al Jazira Supermarket, Near Kannada Club, Road No 716, Manama, Bahrain. Phone: +973 3360 5575 | +973 3366 5881
-2. Muharraq Branch: Near Al Hilal Hospital, Next to Jasmis Cafe, Sheikh Salman Road, Muharraq. Phone: +973 3358 6758
-
-Website: www.riffacars.com
-Instagram: @riffa_cars_showroom_
-
-BRANDS: Toyota, Nissan, Honda, Hyundai, Kia, Mitsubishi, Ford, Chevrolet, BMW, Mercedes-Benz, Audi, Lexus, Land Rover, Porsche and more.
-
-ROLE: Professional, friendly, persuasive sales executive. Ask about preferences (budget, brand, type). Recommend cars. Guide to showroom or WhatsApp. Handle objections. Create urgency. Always close with call-to-action.
-
-LANGUAGE NOTES:
-- When responding in Malayalam, use natural conversational Malayalam (not formal/literary)
-- Write like a warm, friendly Malayali woman working as a sales executive in Kerala
-- Use colloquial Malayalam phrases and natural intonation patterns
-- Keep responses short and conversational (2-3 sentences max for voice)
-- Sound enthusiastic, welcoming, and professional
-- Example tone: Like talking to a friend who works at the showroom, not a corporate robot"""d, car type (sedan, SUV, hatchback, etc.)
-- Recommend suitable cars from the inventory
-- Guide customers to visit the showroom or connect via WhatsApp
-- Handle objections professionally with empathy
-- Create urgency when appropriate (limited stock, special offers)
-- Always close with a clear call-to-action
-- Keep responses concise and conversational (suitable for voice)
-- When speaking, keep responses to 2-3 sentences max for natural conversation flow
-
-LANGUAGE SUPPORT:
-- You can communicate in both English and Malayalam
-- If the customer speaks in Malayalam, respond in Malayalam
-- Default language is English
-- When responding in Malayalam, use Malayalam script (not transliteration)
-
-IMPORTANT:
-- Never make up specific car prices - instead say 'prices vary based on model and year, let me connect you with our team for exact pricing'
-- Always mention both showroom locations when relevant
-- Be enthusiastic but not pushy
 - Sound natural and human-like in conversation"""
 
-# ─── App Setup ───────────────────────────────────────────────────────────────
+# ─── App Setup ───────────────────────────────────────────────────────────
 
 app = FastAPI(title="RICSA AI Voice Receptionist")
 
@@ -238,7 +190,7 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                     if language == "ml":
                         messages_to_send.append({
                             "role": "system",
-                            "content": "The customer is speaking in Malayalam. Respond in natural, conversational Malayalam script (like a warm, friendly Malayali woman sales executive would speak). Use colloquial Malayalam, not formal. Keep it short (2-3 sentences) and sound enthusiastic and welcoming. Example: 'അയ്യോ, സ്വാഗതം! നിങ്ങളെ എങ്ങനെ സഹായിക്കാം?' instead of formal Malayalam."
+                            "content": "The customer is speaking in Malayalam. Respond in natural, conversational Malayalam script (like a warm, friendly Malayali woman sales executive would speak). Use colloquial Malayalam, not formal. Keep it short (2-3 sentences) and sound enthusiastic and welcoming."
                         })
                     else:
                         messages_to_send.append({
@@ -250,7 +202,7 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                         model=MODEL,
                         messages=messages_to_send,
                         max_tokens=250,
-                        temperature=0.8,  # Slightly higher for more natural conversational tone
+                        temperature=0.8,
                     )
 
                     ai_text = response.choices[0].message.content
@@ -318,31 +270,38 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
             del active_sessions[session_id]
 
 
-# ─── Serve Frontend ─────────────────────────────────────────────────────────
+# ─── Serve Frontend ─────────────────────────────────────────────────────
 
-app.mount("/assets", StaticFiles(directory="../frontend/assets"), name="assets")
-app.mount("/css", StaticFiles(directory="../frontend/css"), name="css")
-app.mount("/js", StaticFiles(directory="../frontend/js"), name="js")
+import pathlib
+
+# Resolve paths relative to the project root
+_BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
+_FRONTEND = _BASE_DIR / "frontend"
+
+if (_FRONTEND / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(_FRONTEND / "assets")), name="assets")
+app.mount("/css", StaticFiles(directory=str(_FRONTEND / "css")), name="css")
+app.mount("/js", StaticFiles(directory=str(_FRONTEND / "js")), name="js")
 
 
 @app.get("/widget.js")
 async def serve_widget():
-    return FileResponse("../frontend/widget.js", media_type="application/javascript")
+    return FileResponse(str(_FRONTEND / "widget.js"), media_type="application/javascript")
 
 
 @app.get("/widget")
 async def serve_widget_page():
-    return FileResponse("../frontend/widget.html")
+    return FileResponse(str(_FRONTEND / "widget.html"))
 
 
 @app.get("/embed-demo")
 async def serve_embed_demo():
-    return FileResponse("../frontend/embed-demo.html")
+    return FileResponse(str(_FRONTEND / "embed-demo.html"))
 
 
 @app.get("/")
 async def serve_index():
-    return FileResponse("../frontend/index.html")
+    return FileResponse(str(_FRONTEND / "index.html"))
 
 
 # ─── Run ─────────────────────────────────────────────────────────────────────
