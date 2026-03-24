@@ -3,9 +3,9 @@
  * Riffa Cars Showroom, Bahrain
  * 
  * Features:
- * - WebSocket real-time communication
+ * - WebSocket real-time communication with binary audio streaming
  * - Web Speech API for STT (Speech-to-Text)
- * - SpeechSynthesis API for TTS (Text-to-Speech)
+ * - Edge TTS Neural voices via server (ml-IN-SobhanaNeural, en-IN-NeerjaExpressiveNeural)
  * - Audio waveform visualization
  * - Call timer, history, and transcript
  */
@@ -21,7 +21,6 @@ const state = {
     sessionId: null,
     ws: null,
     recognition: null,
-    synth: window.speechSynthesis,
     audioContext: null,
     analyser: null,
     microphone: null,
@@ -34,6 +33,7 @@ const state = {
     isProcessing: false,
     callLogs: [],
     recognitionRestarting: false,
+    pendingAudio: false,  // Waiting for binary audio from WebSocket
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -91,6 +91,7 @@ function connectWebSocket() {
         const wsUrl = `${protocol}//${location.host}/ws/voice/${state.sessionId}`;
 
         state.ws = new WebSocket(wsUrl);
+        state.ws.binaryType = 'arraybuffer';  // Enable binary audio reception
 
         state.ws.onopen = () => {
             console.log('[WS] Connected');
@@ -98,8 +99,18 @@ function connectWebSocket() {
         };
 
         state.ws.onmessage = (event) => {
-            const data = JSON.parse(event.data);
-            handleWSMessage(data);
+            if (event.data instanceof ArrayBuffer) {
+                // Binary audio data from Edge TTS
+                handleAudioData(event.data);
+            } else {
+                // JSON message
+                try {
+                    const data = JSON.parse(event.data);
+                    handleWSMessage(data);
+                } catch (e) {
+                    console.warn('[WS] Failed to parse message:', e);
+                }
+            }
         };
 
         state.ws.onerror = (err) => {
@@ -127,16 +138,23 @@ function handleWSMessage(data) {
             break;
 
         case 'ai_response':
-            setCallState('speaking');
             addTranscriptBubble('ai', data.text);
-            speakText(data.text, data.language || state.language);
+            if (data.has_audio) {
+                // Audio will arrive as next binary message
+                state.pendingAudio = true;
+                setCallState('speaking');
+                setStatus('RICSA AI is speaking...', 'speaking');
+            } else {
+                // No server audio — use client-side TTS
+                setCallState('speaking');
+                speakTextClientSide(data.text, data.language || state.language);
+            }
             break;
 
         case 'error':
             console.error('[WS] Error:', data.message);
             setCallState('listening');
             setStatus('Error occurred. Please try again.', '');
-            // Resume listening after error
             setTimeout(() => startListening(), 1000);
             break;
 
@@ -144,6 +162,49 @@ function handleWSMessage(data) {
             console.log('[WS] Call ended');
             break;
     }
+}
+
+/**
+ * Handle binary audio data received from WebSocket (Edge TTS)
+ */
+function handleAudioData(arrayBuffer) {
+    if (!state.callActive) return;
+
+    state.isSpeaking = true;
+    state.pendingAudio = false;
+    stopListening();
+
+    setCallState('speaking');
+    setStatus('RICSA AI is speaking...', 'speaking');
+
+    TTSUtils.playAudioBytes(arrayBuffer, {
+        onstart: () => {
+            console.log('[TTS] Playing Edge TTS audio');
+        },
+        onend: () => {
+            state.isSpeaking = false;
+            if (state.callActive) {
+                setCallState('listening');
+                setStatus('Listening...', 'listening');
+                startListening();
+            }
+        },
+        onerror: (e) => {
+            console.warn('[TTS] Audio playback error:', e);
+            state.isSpeaking = false;
+            if (state.callActive) {
+                setCallState('listening');
+                startListening();
+            }
+        },
+    }).catch(err => {
+        console.error('[TTS] Failed to play audio:', err);
+        state.isSpeaking = false;
+        if (state.callActive) {
+            setCallState('listening');
+            startListening();
+        }
+    });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -212,12 +273,10 @@ function initSpeechRecognition() {
             setStatus('Microphone access denied. Please allow microphone.', '');
             endCall();
         } else if (event.error === 'no-speech') {
-            // Restart recognition silently
             if (state.callActive && !state.isSpeaking) {
                 restartRecognition();
             }
         } else if (event.error === 'aborted') {
-            // Normal abort, restart if call is active
             if (state.callActive && !state.isSpeaking && !state.recognitionRestarting) {
                 restartRecognition();
             }
@@ -226,7 +285,6 @@ function initSpeechRecognition() {
 
     state.recognition.onend = () => {
         state.isListening = false;
-        // Auto-restart if call is still active and not speaking
         if (state.callActive && !state.isSpeaking && !state.recognitionRestarting) {
             restartRecognition();
         }
@@ -279,10 +337,10 @@ function sendTranscript(text) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// Text-to-Speech (TTS) — Using Advanced TTS Utils with Indian Female Voice
+// Text-to-Speech — Client-side fallback (used for greeting & when WS audio fails)
 // ═══════════════════════════════════════════════════════════════════════════
 
-function speakText(text, language) {
+function speakTextClientSide(text, language) {
     state.isSpeaking = true;
     stopListening();
 
@@ -315,13 +373,6 @@ function speakText(text, language) {
             startListening();
         }
     });
-}
-
-// Load voices
-if (window.speechSynthesis) {
-    window.speechSynthesis.onvoiceschanged = () => {
-        window.speechSynthesis.getVoices();
-    };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -381,20 +432,18 @@ function drawWaveform() {
 
             if (state.muted) barHeight = 2;
             if (state.isSpeaking) {
-                // Simulate AI speaking visualization
                 barHeight = Math.sin(Date.now() / 100 + i * 0.3) * 15 + 20;
             }
 
             const x = i * (barWidth + 2);
             const halfBar = barHeight / 2;
 
-            // Gradient color based on state
             let color;
             if (state.isSpeaking) {
-                const hue = 45 + Math.sin(i * 0.1) * 10; // Gold range
+                const hue = 45 + Math.sin(i * 0.1) * 10;
                 color = `hsla(${hue}, 80%, 60%, 0.8)`;
             } else {
-                const hue = 350 + Math.sin(i * 0.1) * 10; // Red/accent range
+                const hue = 350 + Math.sin(i * 0.1) * 10;
                 color = `hsla(${hue}, 70%, 55%, 0.8)`;
             }
 
@@ -460,14 +509,14 @@ async function startCall() {
         // Start timer
         startTimer();
 
-        // Greet the user
+        // Greet the user with Edge TTS
         setCallState('speaking');
         const greeting = state.language === 'ml'
             ? 'നമസ്കാരം! റിഫ കാർസ് ഷോറൂമിലേക്ക് സ്വാഗതം. ഞാൻ RICSA AI ആണ്. നിങ്ങളെ എങ്ങനെ സഹായിക്കാം?'
-            : 'Welcome to Riffa Cars Showroom! I\'m RICSA AI, your personal sales assistant. How can I help you find your perfect car today?';
+            : 'Welcome to Riffa Cars Showroom! I am RICSA AI, your personal sales assistant. How can I help you find your perfect car today?';
 
         addTranscriptBubble('ai', greeting);
-        speakText(greeting, state.language);
+        speakTextClientSide(greeting, state.language);
 
     } catch (err) {
         console.error('[Call] Failed to start:', err);
@@ -481,8 +530,8 @@ function endCall() {
 
     state.callActive = false;
 
-    // Stop speech
-    state.synth.cancel();
+    // Stop all audio
+    TTSUtils.stop();
     state.isSpeaking = false;
 
     // Stop listening
@@ -642,9 +691,9 @@ function renderCallLogs() {
                     <span class="call-log-time">${startDate.toLocaleString()}</span>
                 </div>
                 <div class="call-log-meta">
-                    <span>⏱ ${mins}m ${secs}s</span>
-                    <span>💬 ${log.message_count} messages</span>
-                    <span>🌐 ${langLabel}</span>
+                    <span>Duration: ${mins}m ${secs}s</span>
+                    <span>Messages: ${log.message_count}</span>
+                    <span>${langLabel}</span>
                 </div>
             </div>
         `;
@@ -663,7 +712,7 @@ function showCallDetail(index) {
         els.modalBody.innerHTML = log.transcript.map(item => `
             <div class="modal-transcript-item">
                 <div class="modal-transcript-avatar ${item.role === 'user' ? 'user-avatar' : 'ai-avatar'}">
-                    ${item.role === 'user' ? '👤' : '🤖'}
+                    ${item.role === 'user' ? 'You' : 'AI'}
                 </div>
                 <div class="modal-transcript-text">
                     <div class="name ${item.role === 'user' ? 'user-name' : 'ai-name'}">
@@ -745,7 +794,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateEmbedUrl();
     fetchCallLogs();
 
-    // Preload voices
+    // Preload browser voices as fallback
     if (window.speechSynthesis) {
         window.speechSynthesis.getVoices();
     }

@@ -2,18 +2,19 @@
  * RICSA AI Voice Receptionist — Embeddable Widget
  * Riffa Cars Showroom, Bahrain
  * 
+ * Edge TTS Neural Voice Integration
+ * - Malayalam: ml-IN-SobhanaNeural
+ * - English:  en-IN-NeerjaExpressiveNeural
+ * 
  * Usage: <script src="YOUR_DOMAIN/widget.js"></script>
- * This adds a floating call button to any webpage.
  */
 
 (function() {
     'use strict';
 
-    // Prevent double initialization
     if (window.__RICSA_WIDGET_LOADED__) return;
     window.__RICSA_WIDGET_LOADED__ = true;
 
-    // ─── Configuration ──────────────────────────────────────────────────────
     const WIDGET_ORIGIN = (document.currentScript && document.currentScript.src)
         ? new URL(document.currentScript.src).origin
         : window.location.origin;
@@ -27,64 +28,46 @@
         sessionId: null,
         ws: null,
         recognition: null,
-        synth: window.speechSynthesis,
         isSpeaking: false,
         isListening: false,
         callStartTime: null,
         timerInterval: null,
         mediaStream: null,
         recognitionRestarting: false,
+        currentAudio: null,
+        pendingAudio: false,
     };
 
     // ─── Inject Styles ──────────────────────────────────────────────────────
     const style = document.createElement('style');
     style.textContent = `
         #ricsa-widget-fab {
-            position: fixed;
-            bottom: 24px;
-            right: 24px;
-            width: 64px;
-            height: 64px;
-            border-radius: 50%;
+            position: fixed; bottom: 24px; right: 24px;
+            width: 64px; height: 64px; border-radius: 50%;
             background: linear-gradient(135deg, #e94560, #f0c040);
-            border: none;
-            cursor: pointer;
+            border: none; cursor: pointer;
             box-shadow: 0 4px 24px rgba(233, 69, 96, 0.4);
             z-index: 99999;
-            display: flex;
-            align-items: center;
-            justify-content: center;
+            display: flex; align-items: center; justify-content: center;
             transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
             animation: ricsa-pulse 2s infinite;
         }
-        #ricsa-widget-fab:hover {
-            transform: scale(1.1);
-            box-shadow: 0 6px 32px rgba(233, 69, 96, 0.5);
-        }
-        #ricsa-widget-fab svg {
-            width: 28px;
-            height: 28px;
-            color: white;
-        }
+        #ricsa-widget-fab:hover { transform: scale(1.1); box-shadow: 0 6px 32px rgba(233, 69, 96, 0.5); }
+        #ricsa-widget-fab svg { width: 28px; height: 28px; color: white; }
         @keyframes ricsa-pulse {
             0%, 100% { box-shadow: 0 4px 24px rgba(233, 69, 96, 0.4); }
             50% { box-shadow: 0 4px 32px rgba(233, 69, 96, 0.6); }
         }
 
         #ricsa-widget-panel {
-            position: fixed;
-            bottom: 100px;
-            right: 24px;
-            width: 380px;
-            max-height: 580px;
+            position: fixed; bottom: 100px; right: 24px;
+            width: 380px; max-height: 580px;
             background: #1a1a2e;
             border: 1px solid rgba(255,255,255,0.08);
             border-radius: 20px;
             box-shadow: 0 16px 48px rgba(0,0,0,0.5);
             z-index: 99998;
-            display: none;
-            flex-direction: column;
-            overflow: hidden;
+            display: none; flex-direction: column; overflow: hidden;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
             color: #fff;
         }
@@ -96,18 +79,11 @@
         }
 
         .ricsa-w-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 16px 20px;
-            background: rgba(15,15,26,0.9);
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 16px 20px; background: rgba(15,15,26,0.9);
             border-bottom: 1px solid rgba(255,255,255,0.08);
         }
-        .ricsa-w-header-left {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
+        .ricsa-w-header-left { display: flex; align-items: center; gap: 10px; }
         .ricsa-w-logo {
             width: 36px; height: 36px;
             background: linear-gradient(135deg, #e94560, #f0c040);
@@ -126,23 +102,17 @@
         .ricsa-w-close:hover { background: rgba(244,67,54,0.1); color: #f44336; }
 
         .ricsa-w-body {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 24px;
-            min-height: 300px;
+            flex: 1; display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            padding: 24px; min-height: 300px;
         }
 
         .ricsa-w-avatar {
-            width: 80px; height: 80px;
-            border-radius: 50%;
+            width: 80px; height: 80px; border-radius: 50%;
             background: linear-gradient(135deg, #16213e, #1a1a2e);
             border: 2px solid rgba(255,255,255,0.1);
             display: flex; align-items: center; justify-content: center;
-            margin-bottom: 16px;
-            transition: all 0.3s;
+            margin-bottom: 16px; transition: all 0.3s;
         }
         .ricsa-w-avatar svg { width: 36px; height: 36px; color: #e94560; }
         .ricsa-w-avatar.active { border-color: #e94560; box-shadow: 0 0 30px rgba(233,69,96,0.3); }
@@ -164,72 +134,36 @@
             transition: all 0.3s;
         }
         .ricsa-w-btn svg { width: 24px; height: 24px; }
-        .ricsa-w-btn-call {
-            background: linear-gradient(135deg, #00c853, #00e676);
-            color: white;
-            box-shadow: 0 4px 16px rgba(0,200,83,0.3);
-        }
-        .ricsa-w-btn-end {
-            background: linear-gradient(135deg, #f44336, #ff5252);
-            color: white; display: none;
-        }
+        .ricsa-w-btn-call { background: linear-gradient(135deg, #00c853, #00e676); color: white; box-shadow: 0 4px 16px rgba(0,200,83,0.3); }
+        .ricsa-w-btn-end { background: linear-gradient(135deg, #f44336, #ff5252); color: white; display: none; }
         .ricsa-w-btn-mute {
             width: 40px; height: 40px;
             background: rgba(255,255,255,0.05);
             border: 1px solid rgba(255,255,255,0.1);
             color: #a0a0b8; display: none;
         }
-        .ricsa-w-btn-mute.muted {
-            background: rgba(244,67,54,0.2);
-            border-color: #f44336; color: #f44336;
-        }
+        .ricsa-w-btn-mute.muted { background: rgba(244,67,54,0.2); border-color: #f44336; color: #f44336; }
         .ricsa-w-btn:hover { transform: scale(1.1); }
 
-        .ricsa-w-transcript {
-            width: 100%;
-            max-height: 140px;
-            overflow-y: auto;
-            margin-top: 16px;
-            display: none;
-        }
+        .ricsa-w-transcript { width: 100%; max-height: 140px; overflow-y: auto; margin-top: 16px; display: none; }
         .ricsa-w-transcript.active { display: block; }
         .ricsa-w-bubble {
-            padding: 8px 12px;
-            border-radius: 10px;
-            margin-bottom: 6px;
-            font-size: 13px;
-            line-height: 1.4;
-            animation: ricsa-slideUp 0.3s ease;
-            max-width: 90%;
+            padding: 8px 12px; border-radius: 10px; margin-bottom: 6px;
+            font-size: 13px; line-height: 1.4; animation: ricsa-slideUp 0.3s ease; max-width: 90%;
         }
-        .ricsa-w-bubble.user {
-            background: rgba(233,69,96,0.15);
-            border: 1px solid rgba(233,69,96,0.2);
-            margin-left: auto;
-        }
-        .ricsa-w-bubble.ai {
-            background: rgba(240,192,64,0.1);
-            border: 1px solid rgba(240,192,64,0.15);
-        }
-        .ricsa-w-bubble .role {
-            font-size: 9px; font-weight: 700;
-            text-transform: uppercase; letter-spacing: 1px;
-            margin-bottom: 2px;
-        }
+        .ricsa-w-bubble.user { background: rgba(233,69,96,0.15); border: 1px solid rgba(233,69,96,0.2); margin-left: auto; }
+        .ricsa-w-bubble.ai { background: rgba(240,192,64,0.1); border: 1px solid rgba(240,192,64,0.15); }
+        .ricsa-w-bubble .role { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 2px; }
         .ricsa-w-bubble.user .role { color: #e94560; }
         .ricsa-w-bubble.ai .role { color: #f0c040; }
 
         .ricsa-w-footer {
-            padding: 12px 20px;
-            border-top: 1px solid rgba(255,255,255,0.08);
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
+            padding: 12px 20px; border-top: 1px solid rgba(255,255,255,0.08);
+            display: flex; justify-content: space-between; align-items: center;
         }
         .ricsa-w-lang {
             display: flex; background: rgba(15,15,26,0.8);
-            border-radius: 6px; border: 1px solid rgba(255,255,255,0.08);
-            overflow: hidden;
+            border-radius: 6px; border: 1px solid rgba(255,255,255,0.08); overflow: hidden;
         }
         .ricsa-w-lang-btn {
             padding: 4px 10px; font-size: 11px; font-weight: 600;
@@ -237,9 +171,7 @@
             cursor: pointer; transition: all 0.2s;
         }
         .ricsa-w-lang-btn.active { background: #e94560; color: white; }
-        .ricsa-w-powered {
-            font-size: 10px; color: #6b6b80;
-        }
+        .ricsa-w-powered { font-size: 10px; color: #6b6b80; }
         .ricsa-w-powered a { color: #e94560; text-decoration: none; }
 
         .ricsa-w-transcript::-webkit-scrollbar { width: 4px; }
@@ -260,14 +192,12 @@
     }
 
     // ─── Create DOM ─────────────────────────────────────────────────────────
-    // FAB Button
     const fab = document.createElement('button');
     fab.id = 'ricsa-widget-fab';
     fab.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/></svg>`;
     fab.onclick = togglePanel;
     document.body.appendChild(fab);
 
-    // Panel
     const panel = document.createElement('div');
     panel.id = 'ricsa-widget-panel';
     panel.innerHTML = `
@@ -279,7 +209,7 @@
                     <div class="ricsa-w-subtitle">Riffa Cars Showroom</div>
                 </div>
             </div>
-            <button class="ricsa-w-close" id="ricsa-w-close">✕</button>
+            <button class="ricsa-w-close" id="ricsa-w-close">&#10005;</button>
         </div>
         <div class="ricsa-w-body">
             <div class="ricsa-w-avatar" id="ricsa-w-avatar">
@@ -411,56 +341,100 @@
         wState.ws.send(JSON.stringify({ type: 'transcript', text, language: wState.language }));
     }
 
-    // ─── Widget TTS ─────────────────────────────────────────────────────────
+    // ─── Widget TTS (Edge TTS via Server) ───────────────────────────────────
 
+    function wStopAudio() {
+        if (wState.currentAudio) {
+            try {
+                wState.currentAudio.pause();
+                wState.currentAudio.currentTime = 0;
+            } catch (e) {}
+            wState.currentAudio = null;
+        }
+        try { window.speechSynthesis.cancel(); } catch (e) {}
+    }
+
+    function wPlayAudioBlob(blob) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            wState.currentAudio = audio;
+
+            audio.onplay = () => {
+                wState.isSpeaking = true;
+                wSetAvatar('speaking');
+                wSetStatus('RICSA AI speaking...', 'speaking');
+            };
+
+            audio.onended = () => {
+                wState.isSpeaking = false;
+                wState.currentAudio = null;
+                URL.revokeObjectURL(url);
+                if (wState.callActive) {
+                    wSetAvatar('active');
+                    wSetStatus('Listening...', 'listening');
+                    wStartListening();
+                }
+                resolve();
+            };
+
+            audio.onerror = (e) => {
+                wState.isSpeaking = false;
+                wState.currentAudio = null;
+                URL.revokeObjectURL(url);
+                reject(e);
+            };
+
+            audio.play().catch(reject);
+        });
+    }
+
+    function wPlayAudioBytes(arrayBuffer) {
+        const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
+        return wPlayAudioBlob(blob);
+    }
+
+    /**
+     * Speak using Edge TTS via /api/tts endpoint (for greeting)
+     */
     function wSpeak(text, lang) {
         wState.isSpeaking = true;
         wStopListening();
+        wSetAvatar('speaking');
+        wSetStatus('RICSA AI speaking...', 'speaking');
 
-        // For Malayalam, try Google Translate TTS first (better quality Indian female voice)
-        if (lang === 'ml') {
-            wSetAvatar('speaking');
-            wSetStatus('RICSA AI speaking...', 'speaking');
-            
-            const encodedText = encodeURIComponent(text);
-            const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=ml&client=tw-ob&q=${encodedText}`;
-            const audio = new Audio();
-            audio.src = ttsUrl;
-            audio.crossOrigin = 'anonymous';
-            
-            audio.onended = () => {
-                wState.isSpeaking = false;
-                if (wState.callActive) { wSetAvatar('active'); wSetStatus('Listening...', 'listening'); wStartListening(); }
-            };
-            
-            audio.onerror = () => {
-                console.warn('[Widget TTS] Google Translate failed, using browser SpeechSynthesis');
-                wSpeakBrowser(text, lang);
-            };
-            
-            setTimeout(() => { audio.play().catch(() => wSpeakBrowser(text, lang)); }, 100);
-            return;
-        }
-
-        // For English, use browser SpeechSynthesis
-        wSpeakBrowser(text, lang);
+        // Use server-side Edge TTS
+        const apiUrl = WIDGET_ORIGIN + '/api/tts';
+        fetch(apiUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, language: lang }),
+        })
+        .then(res => {
+            if (!res.ok) throw new Error('TTS API error');
+            return res.blob();
+        })
+        .then(blob => wPlayAudioBlob(blob))
+        .catch(err => {
+            console.warn('[Widget TTS] Edge TTS failed, using browser fallback:', err.message);
+            wSpeakBrowser(text, lang);
+        });
     }
 
+    /**
+     * Browser SpeechSynthesis fallback
+     */
     function wSpeakBrowser(text, lang) {
-        wState.synth.cancel();
+        window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
-        
-        // Natural voice parameters for Indian female voice
-        u.rate = lang === 'ml' ? 0.9 : 0.95;   // Slightly slower for Malayalam clarity
-        u.pitch = lang === 'ml' ? 1.2 : 1.1;   // Slightly higher pitch for female voice
+        u.rate = lang === 'ml' ? 0.9 : 0.95;
+        u.pitch = lang === 'ml' ? 1.15 : 1.1;
         u.volume = 1.0;
-        u.lang = lang === 'ml' ? 'ml-IN' : 'en-US';
+        u.lang = lang === 'ml' ? 'ml-IN' : 'en-IN';
 
-        const voices = wState.synth.getVoices();
+        const voices = window.speechSynthesis.getVoices();
         const lp = lang === 'ml' ? 'ml' : 'en';
-        
-        // Priority: Find Indian female voice
-        let v = voices.find(v => v.lang.startsWith(lp) && (v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('woman')));
+        let v = voices.find(v => v.lang.startsWith(lp) && (v.name.toLowerCase().includes('female') || v.name.toLowerCase().includes('neerja')));
         if (!v) v = voices.find(v => v.lang.startsWith(lp) && !v.name.toLowerCase().includes('male'));
         if (!v) v = voices.find(v => v.lang.startsWith(lp));
         if (v) u.voice = v;
@@ -475,7 +449,7 @@
             if (wState.callActive) { wSetAvatar('active'); wStartListening(); }
         };
 
-        wState.synth.speak(u);
+        window.speechSynthesis.speak(u);
     }
 
     // ─── Widget WebSocket ───────────────────────────────────────────────────
@@ -486,19 +460,46 @@
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             const url = `${proto}//${WIDGET_ORIGIN.replace(/^https?:\/\//, '')}/ws/voice/${wState.sessionId}`;
             wState.ws = new WebSocket(url);
+            wState.ws.binaryType = 'arraybuffer';
+
             wState.ws.onopen = () => resolve();
+
             wState.ws.onmessage = (e) => {
-                const d = JSON.parse(e.data);
-                if (d.type === 'ai_response') {
-                    wAddBubble('ai', d.text);
-                    wSpeak(d.text, d.language || wState.language);
-                } else if (d.type === 'user_transcript') {
-                    wAddBubble('user', d.text);
-                } else if (d.type === 'error') {
-                    wSetStatus('Error. Try again.', '');
-                    setTimeout(() => wStartListening(), 1000);
+                if (e.data instanceof ArrayBuffer) {
+                    // Binary audio from Edge TTS via WebSocket
+                    wState.isSpeaking = true;
+                    wStopListening();
+                    wPlayAudioBytes(e.data).catch(err => {
+                        console.warn('[Widget] Audio playback failed:', err);
+                        wState.isSpeaking = false;
+                        if (wState.callActive) { wSetAvatar('active'); wStartListening(); }
+                    });
+                } else {
+                    try {
+                        const d = JSON.parse(e.data);
+                        if (d.type === 'ai_response') {
+                            wAddBubble('ai', d.text);
+                            if (d.has_audio) {
+                                // Audio will arrive as next binary message
+                                wState.pendingAudio = true;
+                                wSetAvatar('speaking');
+                                wSetStatus('RICSA AI speaking...', 'speaking');
+                            } else {
+                                // No server audio, use client-side TTS
+                                wSpeak(d.text, d.language || wState.language);
+                            }
+                        } else if (d.type === 'user_transcript') {
+                            wAddBubble('user', d.text);
+                        } else if (d.type === 'error') {
+                            wSetStatus('Error. Try again.', '');
+                            setTimeout(() => wStartListening(), 1000);
+                        }
+                    } catch (err) {
+                        console.warn('[Widget WS] Parse error:', err);
+                    }
                 }
             };
+
             wState.ws.onerror = () => reject();
             wState.ws.onclose = () => { if (wState.callActive) window.__ricsa_endCall(); };
         });
@@ -512,10 +513,10 @@
         el.className = 'ricsa-w-status' + (cls ? ' ' + cls : '');
     }
 
-    function wSetAvatar(state) {
+    function wSetAvatar(st) {
         const el = document.getElementById('ricsa-w-avatar');
         el.classList.remove('active', 'speaking');
-        if (state) el.classList.add(state);
+        if (st) el.classList.add(st);
     }
 
     function wAddBubble(role, text) {
@@ -551,8 +552,7 @@
             document.getElementById('ricsa-w-call').style.display = 'none';
             document.getElementById('ricsa-w-end').style.display = 'flex';
             document.getElementById('ricsa-w-mute').style.display = 'flex';
-            const timer = document.getElementById('ricsa-w-timer');
-            timer.classList.add('active');
+            document.getElementById('ricsa-w-timer').classList.add('active');
             document.getElementById('ricsa-w-transcript').classList.add('active');
             document.getElementById('ricsa-w-transcript').innerHTML = '';
 
@@ -561,7 +561,7 @@
 
             const greeting = wState.language === 'ml'
                 ? 'നമസ്കാരം! റിഫ കാർസിലേക്ക് സ്വാഗതം. ഞാൻ RICSA AI ആണ്. എങ്ങനെ സഹായിക്കാം?'
-                : 'Welcome to Riffa Cars! I\'m RICSA AI. How can I help you find your perfect car?';
+                : 'Welcome to Riffa Cars! I am RICSA AI. How can I help you find your perfect car?';
             wAddBubble('ai', greeting);
             wSpeak(greeting, wState.language);
         } catch (e) {
@@ -573,7 +573,7 @@
     window.__ricsa_endCall = function() {
         if (!wState.callActive) return;
         wState.callActive = false;
-        wState.synth.cancel();
+        wStopAudio();
         wState.isSpeaking = false;
         wStopListening();
         if (wState.ws && wState.ws.readyState === WebSocket.OPEN) {
@@ -608,7 +608,7 @@
         }
     };
 
-    // Preload voices
+    // Preload browser voices as fallback
     if (window.speechSynthesis) window.speechSynthesis.getVoices();
 
 })();

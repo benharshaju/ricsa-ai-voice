@@ -1,247 +1,243 @@
 /**
- * Advanced TTS Utilities for RICSA AI
- * - Indian female voice detection and selection
- * - Google Translate TTS fallback for Malayalam
- * - Natural voice parameters (pitch, rate, volume)
+ * RICSA AI — Advanced TTS Utilities
+ * 
+ * Primary: Server-side Edge TTS (Microsoft Neural Voices)
+ *   - Malayalam: ml-IN-SobhanaNeural (natural Keralite female voice)
+ *   - English:  en-IN-NeerjaExpressiveNeural (expressive Indian female voice)
+ * 
+ * Fallback: Browser SpeechSynthesis API
  */
 
 const TTSUtils = (() => {
-    // ─── Voice Detection ────────────────────────────────────────────────────
+    // Currently playing audio element
+    let _currentAudio = null;
+    let _audioQueue = [];
+    let _isPlaying = false;
+
+    // ─── Server-side Edge TTS ──────────────────────────────────────────────
 
     /**
-     * Find the best available Indian female voice
-     * Priority: Malayalam > Hindi > Indian English > English
+     * Generate speech via the backend /api/tts endpoint (Edge TTS Neural)
+     * Returns an audio Blob
+     */
+    async function generateServerTTS(text, language = 'en') {
+        const response = await fetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, language }),
+        });
+
+        if (!response.ok) {
+            throw new Error(`TTS API error: ${response.status}`);
+        }
+
+        return await response.blob();
+    }
+
+    /**
+     * Play audio blob through an Audio element
+     */
+    function playAudioBlob(blob, options = {}) {
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            _currentAudio = audio;
+
+            audio.onplay = () => {
+                _isPlaying = true;
+                if (options.onstart) options.onstart();
+            };
+
+            audio.onended = () => {
+                _isPlaying = false;
+                _currentAudio = null;
+                URL.revokeObjectURL(url);
+                if (options.onend) options.onend();
+                resolve();
+            };
+
+            audio.onerror = (e) => {
+                _isPlaying = false;
+                _currentAudio = null;
+                URL.revokeObjectURL(url);
+                if (options.onerror) options.onerror(e);
+                reject(e);
+            };
+
+            audio.play().catch(err => {
+                _isPlaying = false;
+                _currentAudio = null;
+                URL.revokeObjectURL(url);
+                if (options.onerror) options.onerror(err);
+                reject(err);
+            });
+        });
+    }
+
+    /**
+     * Play audio from raw bytes (ArrayBuffer) received via WebSocket
+     */
+    function playAudioBytes(arrayBuffer, options = {}) {
+        return new Promise((resolve, reject) => {
+            const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
+            playAudioBlob(blob, options).then(resolve).catch(reject);
+        });
+    }
+
+    // ─── Browser SpeechSynthesis Fallback ──────────────────────────────────
+
+    /**
+     * Find the best available Indian female voice from browser
      */
     function findBestIndianFemaleVoice(language = 'en') {
         const voices = window.speechSynthesis.getVoices();
-        
-        if (!voices || voices.length === 0) {
-            console.warn('[TTS] No voices available');
-            return null;
-        }
+        if (!voices || voices.length === 0) return null;
 
-        // Language-specific voice search
-        let searchLangs = [];
-        if (language === 'ml') {
-            searchLangs = ['ml-IN', 'ml', 'hi-IN', 'hi', 'en-IN', 'en'];
-        } else {
-            searchLangs = ['en-IN', 'en-GB', 'en-US', 'en'];
-        }
+        const searchLangs = language === 'ml'
+            ? ['ml-IN', 'ml', 'hi-IN', 'hi', 'en-IN', 'en']
+            : ['en-IN', 'en-GB', 'en-US', 'en'];
 
-        // Try to find female voice
         for (const lang of searchLangs) {
-            // First priority: explicitly female voices
-            let voice = voices.find(v => 
-                v.lang.startsWith(lang) && 
-                (v.name.toLowerCase().includes('female') || 
+            // Female voices first
+            let voice = voices.find(v =>
+                v.lang.startsWith(lang) &&
+                (v.name.toLowerCase().includes('female') ||
                  v.name.toLowerCase().includes('woman') ||
-                 v.name.toLowerCase().includes('girl') ||
-                 v.name.toLowerCase().includes('female'))
+                 v.name.toLowerCase().includes('neerja') ||
+                 v.name.toLowerCase().includes('sobhana'))
             );
             if (voice) return voice;
 
-            // Second priority: voices without "male" in name
-            voice = voices.find(v => 
-                v.lang.startsWith(lang) && 
+            // Non-male voices
+            voice = voices.find(v =>
+                v.lang.startsWith(lang) &&
                 !v.name.toLowerCase().includes('male') &&
-                !v.name.toLowerCase().includes('man') &&
-                !v.name.toLowerCase().includes('boy')
+                !v.name.toLowerCase().includes('man')
             );
             if (voice) return voice;
 
-            // Third priority: any voice for the language
+            // Any voice for the language
             voice = voices.find(v => v.lang.startsWith(lang));
             if (voice) return voice;
         }
 
-        // Fallback to first available voice
         return voices[0];
     }
 
     /**
-     * Get all available voices for debugging/selection
+     * Speak using browser SpeechSynthesis API (fallback)
      */
-    function getAvailableVoices() {
-        const voices = window.speechSynthesis.getVoices();
-        return voices.map(v => ({
-            name: v.name,
-            lang: v.lang,
-            localService: v.localService,
-            default: v.default,
-        }));
-    }
-
-    // ─── Google Translate TTS Fallback ─────────────────────────────────────
-
-    /**
-     * Use Google Translate TTS as fallback for Malayalam
-     * This provides more natural Indian female voice for Malayalam
-     */
-    function playGoogleTranslateTTS(text, language = 'ml') {
+    function speakWithBrowserAPI(text, language = 'en', options = {}) {
         return new Promise((resolve, reject) => {
-            try {
-                // Encode text for Google Translate
-                const encodedText = encodeURIComponent(text);
-                
-                // Google Translate TTS URL
-                const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${language}&client=tw-ob&q=${encodedText}`;
-                
-                // Create audio element
-                const audio = new Audio();
-                audio.src = ttsUrl;
-                audio.crossOrigin = 'anonymous';
-                
-                audio.onended = () => {
-                    resolve();
-                };
-                
-                audio.onerror = (err) => {
-                    console.warn('[Google TTS] Error:', err);
-                    reject(err);
-                };
-                
-                // Play with slight delay to ensure loading
-                setTimeout(() => {
-                    audio.play().catch(err => {
-                        console.warn('[Google TTS] Play error:', err);
-                        reject(err);
-                    });
-                }, 100);
+            window.speechSynthesis.cancel();
 
-            } catch (err) {
-                console.error('[Google TTS] Error:', err);
-                reject(err);
-            }
+            const utterance = new SpeechSynthesisUtterance(text);
+            const voice = findBestIndianFemaleVoice(language);
+            if (voice) utterance.voice = voice;
+
+            utterance.lang = language === 'ml' ? 'ml-IN' : 'en-IN';
+            utterance.rate = language === 'ml' ? 0.9 : 0.95;
+            utterance.pitch = language === 'ml' ? 1.15 : 1.1;
+            utterance.volume = 1.0;
+
+            utterance.onstart = () => {
+                _isPlaying = true;
+                if (options.onstart) options.onstart();
+            };
+
+            utterance.onend = () => {
+                _isPlaying = false;
+                resolve();
+                if (options.onend) options.onend();
+            };
+
+            utterance.onerror = (event) => {
+                _isPlaying = false;
+                reject(event.error);
+                if (options.onerror) options.onerror(event);
+            };
+
+            window.speechSynthesis.speak(utterance);
         });
     }
 
     // ─── Main TTS Function ─────────────────────────────────────────────────
 
     /**
-     * Speak text with intelligent voice selection and fallback
+     * Speak text using Edge TTS (server) with browser fallback
      * @param {string} text - Text to speak
      * @param {string} language - 'en' or 'ml'
-     * @param {object} options - Additional options
+     * @param {object} options - Callbacks: onstart, onend, onerror
      * @returns {Promise}
      */
-    function speak(text, language = 'en', options = {}) {
-        return new Promise((resolve, reject) => {
-            if (!text || text.trim().length === 0) {
-                resolve();
+    async function speak(text, language = 'en', options = {}) {
+        if (!text || text.trim().length === 0) return;
+
+        // Stop any current playback
+        stop();
+
+        try {
+            // Primary: Server-side Edge TTS (high-quality neural voice)
+            console.log(`[TTS] Using Edge TTS Neural (${language === 'ml' ? 'ml-IN-SobhanaNeural' : 'en-IN-NeerjaExpressiveNeural'})`);
+            const audioBlob = await generateServerTTS(text, language);
+
+            if (audioBlob && audioBlob.size > 0) {
+                await playAudioBlob(audioBlob, options);
                 return;
             }
 
-            // Cancel any ongoing speech
-            window.speechSynthesis.cancel();
+            throw new Error('Empty audio response');
+        } catch (err) {
+            console.warn('[TTS] Edge TTS failed, falling back to browser:', err.message);
 
-            // For Malayalam, try Google Translate first (better quality)
-            if (language === 'ml') {
-                playGoogleTranslateTTS(text, 'ml')
-                    .then(() => resolve())
-                    .catch((err) => {
-                        console.log('[TTS] Google Translate failed, falling back to browser SpeechSynthesis');
-                        speakWithBrowserAPI(text, language, options)
-                            .then(() => resolve())
-                            .catch(() => reject(err));
-                    });
-                return;
-            }
-
-            // For English, use browser SpeechSynthesis
-            speakWithBrowserAPI(text, language, options)
-                .then(() => resolve())
-                .catch((err) => reject(err));
-        });
-    }
-
-    /**
-     * Speak using browser SpeechSynthesis API
-     */
-    function speakWithBrowserAPI(text, language = 'en', options = {}) {
-        return new Promise((resolve, reject) => {
-            const utterance = new SpeechSynthesisUtterance(text);
-
-            // Find best voice
-            const voice = findBestIndianFemaleVoice(language);
-            if (voice) {
-                utterance.voice = voice;
-            }
-
-            // Set language
-            utterance.lang = language === 'ml' ? 'ml-IN' : 'en-US';
-
-            // Natural voice parameters
-            // For Indian female voice: slightly higher pitch, moderate rate
-            utterance.rate = options.rate || (language === 'ml' ? 0.9 : 0.95);  // Slightly slower for clarity
-            utterance.pitch = options.pitch || (language === 'ml' ? 1.2 : 1.1);  // Slightly higher pitch for female voice
-            utterance.volume = options.volume || 1.0;
-
-            utterance.onstart = () => {
-                if (options.onstart) options.onstart();
-            };
-
-            utterance.onend = () => {
-                resolve();
+            // Fallback: Browser SpeechSynthesis
+            try {
+                await speakWithBrowserAPI(text, language, options);
+            } catch (fallbackErr) {
+                console.error('[TTS] All TTS methods failed:', fallbackErr);
+                // Still call onend so the call flow continues
                 if (options.onend) options.onend();
-            };
-
-            utterance.onerror = (event) => {
-                console.error('[SpeechSynthesis] Error:', event.error);
-                reject(event.error);
-                if (options.onerror) options.onerror(event);
-            };
-
-            utterance.onpause = () => {
-                if (options.onpause) options.onpause();
-            };
-
-            utterance.onresume = () => {
-                if (options.onresume) options.onresume();
-            };
-
-            // Speak
-            window.speechSynthesis.speak(utterance);
-        });
+            }
+        }
     }
 
     /**
-     * Stop current speech
+     * Stop current speech/audio playback
      */
     function stop() {
+        _isPlaying = false;
+
+        // Stop Audio element
+        if (_currentAudio) {
+            try {
+                _currentAudio.pause();
+                _currentAudio.currentTime = 0;
+            } catch (e) { /* ignore */ }
+            _currentAudio = null;
+        }
+
+        // Stop browser SpeechSynthesis
         try {
             window.speechSynthesis.cancel();
-        } catch (e) {
-            console.warn('[TTS] Error stopping speech:', e);
-        }
+        } catch (e) { /* ignore */ }
     }
 
     /**
-     * Pause current speech
-     */
-    function pause() {
-        try {
-            window.speechSynthesis.pause();
-        } catch (e) {
-            console.warn('[TTS] Error pausing speech:', e);
-        }
-    }
-
-    /**
-     * Resume paused speech
-     */
-    function resume() {
-        try {
-            window.speechSynthesis.resume();
-        } catch (e) {
-            console.warn('[TTS] Error resuming speech:', e);
-        }
-    }
-
-    /**
-     * Check if currently speaking
+     * Check if currently speaking/playing
      */
     function isSpeaking() {
-        return window.speechSynthesis.speaking;
+        return _isPlaying || window.speechSynthesis.speaking;
+    }
+
+    /**
+     * Get available voices for debugging
+     */
+    function getAvailableVoices() {
+        return window.speechSynthesis.getVoices().map(v => ({
+            name: v.name,
+            lang: v.lang,
+            localService: v.localService,
+        }));
     }
 
     // ─── Public API ────────────────────────────────────────────────────────
@@ -249,22 +245,21 @@ const TTSUtils = (() => {
     return {
         speak,
         stop,
-        pause,
-        resume,
         isSpeaking,
+        playAudioBytes,
+        playAudioBlob,
+        generateServerTTS,
+        speakWithBrowserAPI,
         findBestIndianFemaleVoice,
         getAvailableVoices,
-        playGoogleTranslateTTS,
-        speakWithBrowserAPI,
     };
 })();
 
-// Preload voices when page loads
+// Preload browser voices
 if (window.speechSynthesis) {
     window.speechSynthesis.onvoiceschanged = () => {
         const voices = TTSUtils.getAvailableVoices();
-        console.log('[TTS] Available voices:', voices.length);
+        console.log('[TTS] Browser voices available:', voices.length);
     };
-    // Initial load
     window.speechSynthesis.getVoices();
 }

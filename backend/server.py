@@ -1,22 +1,39 @@
 """
 RICSA AI Voice Receptionist - Backend Server
 Riffa Cars Showroom, Bahrain
+Edge TTS Neural Voice Integration
 """
 
 import os
+import io
 import json
 import uuid
 import asyncio
+import pathlib
+import tempfile
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from openai import OpenAI
+import edge_tts
 
 # ─── Configuration ───────────────────────────────────────────────────────────
+
+# Edge TTS Voice Configuration
+VOICE_MAP = {
+    "en": "en-IN-NeerjaExpressiveNeural",   # Indian English female (expressive)
+    "ml": "ml-IN-SobhanaNeural",             # Malayalam female (Sobhana)
+}
+
+# Fallback voices
+VOICE_FALLBACK = {
+    "en": "en-IN-NeerjaNeural",
+    "ml": "ml-IN-SobhanaNeural",
+}
 
 RICSA_SYSTEM_PROMPT = """You are RICSA AI - the professional AI Sales Executive of Riffa Cars Showroom, Bahrain.
 
@@ -41,8 +58,9 @@ ROLE: Professional, friendly, persuasive sales executive. Ask about preferences 
 
 LANGUAGE NOTES:
 - When responding in Malayalam, use natural conversational Malayalam (not formal/literary)
-- Write like a warm, friendly Malayali woman working as a sales executive in Kerala
+- Write like a warm, friendly Malayali woman working as a sales executive
 - Use colloquial Malayalam phrases and natural intonation patterns
+- Mix in common English words naturally (like real Malayalis do - car, showroom, budget, model, brand, etc.)
 - Keep responses short and conversational (2-3 sentences max for voice)
 - Sound enthusiastic, welcoming, and professional
 - Example tone: Like talking to a friend who works at the showroom, not a corporate robot
@@ -54,10 +72,13 @@ LANGUAGE SUPPORT:
 - When responding in Malayalam, use Malayalam script (not transliteration)
 
 IMPORTANT:
-- Never make up specific car prices - instead say 'prices vary based on model and year, let me connect you with our team for exact pricing'
+- Never make up specific car prices - instead say prices vary based on model and year, let me connect you with our team for exact pricing
 - Always mention both showroom locations when relevant
 - Be enthusiastic but not pushy
-- Sound natural and human-like in conversation"""
+- Sound natural and human-like in conversation
+- NEVER use markdown formatting (no **, no *, no #, no bullet points) - this is a voice conversation, speak naturally
+- NEVER use numbered lists - just speak in flowing sentences
+- Do NOT use emojis"""
 
 # ─── App Setup ───────────────────────────────────────────────────────────
 
@@ -79,11 +100,59 @@ MODEL = "gemini-2.5-flash"
 call_logs: List[Dict] = []
 active_sessions: Dict[str, Dict] = {}
 
+# ─── Edge TTS Helper ────────────────────────────────────────────────────────
+
+async def generate_speech(text: str, language: str = "en") -> bytes:
+    """Generate speech audio using Edge TTS neural voices."""
+    voice = VOICE_MAP.get(language, VOICE_MAP["en"])
+
+    # Clean text for TTS - remove markdown artifacts
+    clean_text = text.replace("**", "").replace("*", "").replace("#", "")
+    clean_text = clean_text.replace("- ", "").replace("• ", "")
+    # Remove numbered list patterns like "1. " or "1) "
+    import re
+    clean_text = re.sub(r'\d+[\.\)]\s+', '', clean_text)
+    clean_text = clean_text.strip()
+
+    if not clean_text:
+        return b""
+
+    try:
+        communicate = edge_tts.Communicate(clean_text, voice)
+        audio_data = io.BytesIO()
+
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_data.write(chunk["data"])
+
+        return audio_data.getvalue()
+    except Exception as e:
+        print(f"[TTS] Error with voice {voice}: {e}")
+        # Try fallback voice
+        fallback = VOICE_FALLBACK.get(language, VOICE_FALLBACK["en"])
+        if fallback != voice:
+            try:
+                communicate = edge_tts.Communicate(clean_text, fallback)
+                audio_data = io.BytesIO()
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        audio_data.write(chunk["data"])
+                return audio_data.getvalue()
+            except Exception as e2:
+                print(f"[TTS] Fallback also failed: {e2}")
+        return b""
+
+
 # ─── API Routes ──────────────────────────────────────────────────────────────
 
 @app.get("/api/health")
 async def health_check():
-    return {"status": "ok", "service": "RICSA AI Voice Receptionist"}
+    return {
+        "status": "ok",
+        "service": "RICSA AI Voice Receptionist",
+        "tts_engine": "Edge TTS Neural",
+        "voices": VOICE_MAP,
+    }
 
 
 @app.get("/api/call-logs")
@@ -95,6 +164,40 @@ async def get_call_logs():
 async def clear_call_logs():
     call_logs.clear()
     return JSONResponse(content={"status": "cleared"})
+
+
+@app.post("/api/tts")
+async def tts_endpoint(request: dict):
+    """Generate speech audio from text using Edge TTS neural voices."""
+    text = request.get("text", "")
+    language = request.get("language", "en")
+
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="No text provided")
+
+    audio_bytes = await generate_speech(text, language)
+
+    if not audio_bytes:
+        raise HTTPException(status_code=500, detail="TTS generation failed")
+
+    return StreamingResponse(
+        io.BytesIO(audio_bytes),
+        media_type="audio/mpeg",
+        headers={
+            "Content-Disposition": "inline; filename=speech.mp3",
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
+@app.get("/api/tts/voices")
+async def list_voices():
+    """List available TTS voices."""
+    return JSONResponse(content={
+        "voices": VOICE_MAP,
+        "engine": "Edge TTS (Microsoft Neural)",
+        "quality": "Neural / HD",
+    })
 
 
 @app.post("/api/chat")
@@ -190,12 +293,12 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                     if language == "ml":
                         messages_to_send.append({
                             "role": "system",
-                            "content": "The customer is speaking in Malayalam. Respond in natural, conversational Malayalam script (like a warm, friendly Malayali woman sales executive would speak). Use colloquial Malayalam, not formal. Keep it short (2-3 sentences) and sound enthusiastic and welcoming."
+                            "content": "The customer is speaking in Malayalam. Respond in natural, conversational Malayalam script (like a warm, friendly Malayali woman sales executive would speak). Use colloquial Malayalam, not formal. Mix in common English words naturally like real Malayalis do. Keep it short (2-3 sentences) and sound enthusiastic and welcoming. Do NOT use markdown formatting, bullet points, numbered lists, or emojis - this is spoken conversation."
                         })
                     else:
                         messages_to_send.append({
                             "role": "system",
-                            "content": "Keep your response concise and conversational (2-3 sentences max). This is a voice conversation. Sound warm, friendly, and professional."
+                            "content": "Keep your response concise and conversational (2-3 sentences max). This is a voice conversation. Sound warm, friendly, and professional like an Indian woman sales executive. Do NOT use markdown formatting, bullet points, numbered lists, or emojis - this is spoken conversation."
                         })
 
                     response = client.chat.completions.create(
@@ -213,11 +316,20 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                         "timestamp": datetime.now().isoformat(),
                     })
 
+                    # Generate TTS audio
+                    audio_bytes = await generate_speech(ai_text, language)
+
+                    # Send text response first
                     await websocket.send_json({
                         "type": "ai_response",
                         "text": ai_text,
                         "language": language,
+                        "has_audio": len(audio_bytes) > 0,
                     })
+
+                    # Send audio as binary if available
+                    if audio_bytes:
+                        await websocket.send_bytes(audio_bytes)
 
                 except Exception as e:
                     await websocket.send_json({
@@ -271,8 +383,6 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
 
 
 # ─── Serve Frontend ─────────────────────────────────────────────────────
-
-import pathlib
 
 # Resolve paths relative to the project root
 _BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
