@@ -24,6 +24,7 @@
         open: false,
         callActive: false,
         muted: false,
+        speakerOn: true,
         language: 'en',
         sessionId: null,
         ws: null,
@@ -35,6 +36,7 @@
         mediaStream: null,
         recognitionRestarting: false,
         currentAudio: null,
+        currentObjectURL: null,
         pendingAudio: false,
     };
 
@@ -143,6 +145,17 @@
             color: #a0a0b8; display: none;
         }
         .ricsa-w-btn-mute.muted { background: rgba(244,67,54,0.2); border-color: #f44336; color: #f44336; }
+        .ricsa-w-btn-speaker {
+            width: 40px; height: 40px;
+            background: rgba(0,200,83,0.15);
+            border: 1px solid rgba(0,200,83,0.3);
+            color: #00c853; display: none;
+        }
+        .ricsa-w-btn-speaker.speaker-off {
+            background: rgba(244,67,54,0.15);
+            border-color: rgba(244,67,54,0.3);
+            color: #f44336;
+        }
         .ricsa-w-btn:hover { transform: scale(1.1); }
 
         .ricsa-w-transcript { width: 100%; max-height: 140px; overflow-y: auto; margin-top: 16px; display: none; }
@@ -191,6 +204,13 @@
         document.head.appendChild(link);
     }
 
+    // ─── Escape HTML for XSS protection ─────────────────────────────────────
+    function wEscapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text;
+        return div.innerHTML;
+    }
+
     // ─── Create DOM ─────────────────────────────────────────────────────────
     const fab = document.createElement('button');
     fab.id = 'ricsa-widget-fab';
@@ -220,7 +240,7 @@
             <div class="ricsa-w-name">RICSA AI</div>
             <div class="ricsa-w-role">AI Sales Executive</div>
             <div class="ricsa-w-timer" id="ricsa-w-timer">00:00</div>
-            <div class="ricsa-w-status" id="ricsa-w-status">Tap to start a voice call</div>
+            <div class="ricsa-w-status" id="ricsa-w-status">Tap the call button to start</div>
             <div class="ricsa-w-controls">
                 <button class="ricsa-w-btn ricsa-w-btn-mute" id="ricsa-w-mute" onclick="window.__ricsa_toggleMute()">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -236,6 +256,11 @@
                     <svg viewBox="0 0 24 24" fill="currentColor">
                         <path d="M1.5 4.5a3 3 0 013-3h1.372c.86 0 1.61.586 1.819 1.42l1.105 4.423a1.875 1.875 0 01-.694 1.955l-1.293.97c-.135.101-.164.249-.126.352a11.285 11.285 0 006.697 6.697c.103.038.25.009.352-.126l.97-1.293a1.875 1.875 0 011.955-.694l4.423 1.105c.834.209 1.42.959 1.42 1.82V19.5a3 3 0 01-3 3h-2.25C8.552 22.5 1.5 15.448 1.5 6.75V4.5z"/>
                         <line x1="3" y1="3" x2="21" y2="21" stroke="white" stroke-width="2.5"/>
+                    </svg>
+                </button>
+                <button class="ricsa-w-btn ricsa-w-btn-speaker" id="ricsa-w-speaker" onclick="window.__ricsa_toggleSpeaker()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z"/>
                     </svg>
                 </button>
             </div>
@@ -262,6 +287,23 @@
         wState.open = false;
         panel.classList.remove('open');
     };
+
+    // ─── Audio Cleanup Helper ───────────────────────────────────────────────
+
+    function wCleanupAudio() {
+        if (wState.currentAudio) {
+            try {
+                wState.currentAudio.pause();
+                wState.currentAudio.removeAttribute('src');
+                wState.currentAudio.load();
+            } catch (e) { /* ignore */ }
+            wState.currentAudio = null;
+        }
+        if (wState.currentObjectURL) {
+            try { URL.revokeObjectURL(wState.currentObjectURL); } catch (e) { /* ignore */ }
+            wState.currentObjectURL = null;
+        }
+    }
 
     // ─── Widget Speech Recognition ──────────────────────────────────────────
 
@@ -344,19 +386,21 @@
     // ─── Widget TTS (Edge TTS via Server) ───────────────────────────────────
 
     function wStopAudio() {
-        if (wState.currentAudio) {
-            try {
-                wState.currentAudio.pause();
-                wState.currentAudio.currentTime = 0;
-            } catch (e) {}
-            wState.currentAudio = null;
-        }
+        wCleanupAudio();
         try { window.speechSynthesis.cancel(); } catch (e) {}
     }
 
     function wPlayAudioBlob(blob) {
         return new Promise((resolve, reject) => {
+            if (!wState.speakerOn) {
+                resolve();
+                return;
+            }
+
+            wCleanupAudio();
+
             const url = URL.createObjectURL(blob);
+            wState.currentObjectURL = url;
             const audio = new Audio(url);
             wState.currentAudio = audio;
 
@@ -368,8 +412,7 @@
 
             audio.onended = () => {
                 wState.isSpeaking = false;
-                wState.currentAudio = null;
-                URL.revokeObjectURL(url);
+                wCleanupAudio();
                 if (wState.callActive) {
                     wSetAvatar('active');
                     wSetStatus('Listening...', 'listening');
@@ -380,12 +423,18 @@
 
             audio.onerror = (e) => {
                 wState.isSpeaking = false;
-                wState.currentAudio = null;
-                URL.revokeObjectURL(url);
+                wCleanupAudio();
                 reject(e);
             };
 
-            audio.play().catch(reject);
+            const playPromise = audio.play();
+            if (playPromise !== undefined) {
+                playPromise.catch(err => {
+                    wState.isSpeaking = false;
+                    wCleanupAudio();
+                    reject(err);
+                });
+            }
         });
     }
 
@@ -395,15 +444,25 @@
     }
 
     /**
-     * Speak using Edge TTS via /api/tts endpoint (for greeting)
+     * Speak using Edge TTS via /api/tts endpoint
      */
     function wSpeak(text, lang) {
+        if (!wState.speakerOn) {
+            // Audio disabled — skip but continue flow
+            wState.isSpeaking = false;
+            if (wState.callActive) {
+                wSetAvatar('active');
+                wSetStatus('Listening...', 'listening');
+                wStartListening();
+            }
+            return;
+        }
+
         wState.isSpeaking = true;
         wStopListening();
         wSetAvatar('speaking');
         wSetStatus('RICSA AI speaking...', 'speaking');
 
-        // Use server-side Edge TTS
         const apiUrl = WIDGET_ORIGIN + '/api/tts';
         fetch(apiUrl, {
             method: 'POST',
@@ -414,7 +473,10 @@
             if (!res.ok) throw new Error('TTS API error');
             return res.blob();
         })
-        .then(blob => wPlayAudioBlob(blob))
+        .then(blob => {
+            if (blob.size < 100) throw new Error('Audio too small');
+            return wPlayAudioBlob(blob);
+        })
         .catch(err => {
             console.warn('[Widget TTS] Edge TTS failed, using browser fallback:', err.message);
             wSpeakBrowser(text, lang);
@@ -425,6 +487,12 @@
      * Browser SpeechSynthesis fallback
      */
     function wSpeakBrowser(text, lang) {
+        if (!wState.speakerOn) {
+            wState.isSpeaking = false;
+            if (wState.callActive) { wSetAvatar('active'); wSetStatus('Listening...', 'listening'); wStartListening(); }
+            return;
+        }
+
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(text);
         u.rate = lang === 'ml' ? 0.9 : 0.95;
@@ -446,7 +514,7 @@
         };
         u.onerror = () => {
             wState.isSpeaking = false;
-            if (wState.callActive) { wSetAvatar('active'); wStartListening(); }
+            if (wState.callActive) { wSetAvatar('active'); wSetStatus('Listening...', 'listening'); wStartListening(); }
         };
 
         window.speechSynthesis.speak(u);
@@ -467,12 +535,20 @@
             wState.ws.onmessage = (e) => {
                 if (e.data instanceof ArrayBuffer) {
                     // Binary audio from Edge TTS via WebSocket
+                    if (!wState.speakerOn) {
+                        // Speaker off — skip audio, continue flow
+                        wState.isSpeaking = false;
+                        wState.pendingAudio = false;
+                        if (wState.callActive) { wSetAvatar('active'); wSetStatus('Listening...', 'listening'); wStartListening(); }
+                        return;
+                    }
                     wState.isSpeaking = true;
+                    wState.pendingAudio = false;
                     wStopListening();
                     wPlayAudioBytes(e.data).catch(err => {
                         console.warn('[Widget] Audio playback failed:', err);
                         wState.isSpeaking = false;
-                        if (wState.callActive) { wSetAvatar('active'); wStartListening(); }
+                        if (wState.callActive) { wSetAvatar('active'); wSetStatus('Listening...', 'listening'); wStartListening(); }
                     });
                 } else {
                     try {
@@ -480,12 +556,10 @@
                         if (d.type === 'ai_response') {
                             wAddBubble('ai', d.text);
                             if (d.has_audio) {
-                                // Audio will arrive as next binary message
                                 wState.pendingAudio = true;
                                 wSetAvatar('speaking');
                                 wSetStatus('RICSA AI speaking...', 'speaking');
                             } else {
-                                // No server audio, use client-side TTS
                                 wSpeak(d.text, d.language || wState.language);
                             }
                         } else if (d.type === 'user_transcript') {
@@ -509,21 +583,35 @@
 
     function wSetStatus(text, cls) {
         const el = document.getElementById('ricsa-w-status');
-        el.textContent = text;
-        el.className = 'ricsa-w-status' + (cls ? ' ' + cls : '');
+        if (el) {
+            el.textContent = text;
+            el.className = 'ricsa-w-status' + (cls ? ' ' + cls : '');
+        }
     }
 
     function wSetAvatar(st) {
         const el = document.getElementById('ricsa-w-avatar');
-        el.classList.remove('active', 'speaking');
-        if (st) el.classList.add(st);
+        if (el) {
+            el.classList.remove('active', 'speaking');
+            if (st) el.classList.add(st);
+        }
     }
 
     function wAddBubble(role, text) {
         const container = document.getElementById('ricsa-w-transcript');
+        if (!container) return;
         const b = document.createElement('div');
         b.className = `ricsa-w-bubble ${role}`;
-        b.innerHTML = `<div class="role">${role === 'user' ? 'You' : 'RICSA AI'}</div><div>${text}</div>`;
+
+        const roleDiv = document.createElement('div');
+        roleDiv.className = 'role';
+        roleDiv.textContent = role === 'user' ? 'You' : 'RICSA AI';
+
+        const textDiv = document.createElement('div');
+        textDiv.textContent = text;  // Safe — no innerHTML
+
+        b.appendChild(roleDiv);
+        b.appendChild(textDiv);
         container.appendChild(b);
         container.scrollTop = container.scrollHeight;
     }
@@ -532,7 +620,8 @@
         const elapsed = Math.floor((Date.now() - wState.callStartTime) / 1000);
         const m = String(Math.floor(elapsed / 60)).padStart(2, '0');
         const s = String(elapsed % 60).padStart(2, '0');
-        document.getElementById('ricsa-w-timer').textContent = `${m}:${s}`;
+        const el = document.getElementById('ricsa-w-timer');
+        if (el) el.textContent = `${m}:${s}`;
     }
 
     // ─── Widget Call Controls ───────────────────────────────────────────────
@@ -552,6 +641,7 @@
             document.getElementById('ricsa-w-call').style.display = 'none';
             document.getElementById('ricsa-w-end').style.display = 'flex';
             document.getElementById('ricsa-w-mute').style.display = 'flex';
+            document.getElementById('ricsa-w-speaker').style.display = 'flex';
             document.getElementById('ricsa-w-timer').classList.add('active');
             document.getElementById('ricsa-w-transcript').classList.add('active');
             document.getElementById('ricsa-w-transcript').innerHTML = '';
@@ -575,10 +665,13 @@
         wState.callActive = false;
         wStopAudio();
         wState.isSpeaking = false;
+        wState.pendingAudio = false;
         wStopListening();
         if (wState.ws && wState.ws.readyState === WebSocket.OPEN) {
-            wState.ws.send(JSON.stringify({ type: 'end_call' }));
-            wState.ws.close();
+            try {
+                wState.ws.send(JSON.stringify({ type: 'end_call' }));
+                wState.ws.close();
+            } catch (e) { /* ignore */ }
         }
         if (wState.mediaStream) { wState.mediaStream.getTracks().forEach(t => t.stop()); wState.mediaStream = null; }
         if (wState.timerInterval) { clearInterval(wState.timerInterval); wState.timerInterval = null; }
@@ -586,11 +679,14 @@
         document.getElementById('ricsa-w-call').style.display = 'flex';
         document.getElementById('ricsa-w-end').style.display = 'none';
         document.getElementById('ricsa-w-mute').style.display = 'none';
+        document.getElementById('ricsa-w-speaker').style.display = 'none';
         document.getElementById('ricsa-w-timer').classList.remove('active');
         wSetAvatar(null);
         wSetStatus('Call ended. Tap to call again.', '');
         wState.muted = false;
+        wState.speakerOn = true;
         document.getElementById('ricsa-w-mute').classList.remove('muted');
+        document.getElementById('ricsa-w-speaker').classList.remove('speaker-off');
     };
 
     window.__ricsa_toggleMute = function() {
@@ -598,6 +694,20 @@
         document.getElementById('ricsa-w-mute').classList.toggle('muted', wState.muted);
         if (wState.muted) { wStopListening(); wSetStatus('Muted', ''); }
         else { wStartListening(); wSetStatus('Listening...', 'listening'); }
+    };
+
+    window.__ricsa_toggleSpeaker = function() {
+        wState.speakerOn = !wState.speakerOn;
+        document.getElementById('ricsa-w-speaker').classList.toggle('speaker-off', !wState.speakerOn);
+        if (!wState.speakerOn && wState.isSpeaking) {
+            wStopAudio();
+            wState.isSpeaking = false;
+            if (wState.callActive) {
+                wSetAvatar('active');
+                wSetStatus('Listening...', 'listening');
+                wStartListening();
+            }
+        }
     };
 
     window.__ricsa_setLang = function(lang) {

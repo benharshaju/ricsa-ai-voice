@@ -9,10 +9,24 @@
  */
 
 const TTSUtils = (() => {
-    // Currently playing audio element
+    // State
     let _currentAudio = null;
-    let _audioQueue = [];
+    let _currentObjectURL = null;
     let _isPlaying = false;
+    let _audioEnabled = true;  // Speaker toggle state
+
+    // ─── Audio Enable/Disable ─────────────────────────────────────────────
+
+    function setAudioEnabled(enabled) {
+        _audioEnabled = enabled;
+        if (!enabled) {
+            stop();
+        }
+    }
+
+    function isAudioEnabled() {
+        return _audioEnabled;
+    }
 
     // ─── Server-side Edge TTS ──────────────────────────────────────────────
 
@@ -35,13 +49,38 @@ const TTSUtils = (() => {
     }
 
     /**
+     * Safely clean up an object URL
+     */
+    function _revokeCurrentURL() {
+        if (_currentObjectURL) {
+            try { URL.revokeObjectURL(_currentObjectURL); } catch (e) { /* ignore */ }
+            _currentObjectURL = null;
+        }
+    }
+
+    /**
      * Play audio blob through an Audio element
      */
     function playAudioBlob(blob, options = {}) {
         return new Promise((resolve, reject) => {
+            if (!_audioEnabled) {
+                // Audio disabled — skip playback but still call onend
+                if (options.onend) options.onend();
+                resolve();
+                return;
+            }
+
+            // Clean up any previous audio
+            _cleanupAudio();
+
             const url = URL.createObjectURL(blob);
+            _currentObjectURL = url;
             const audio = new Audio(url);
             _currentAudio = audio;
+
+            // Set properties for better mobile compatibility
+            audio.preload = 'auto';
+            audio.volume = 1.0;
 
             audio.onplay = () => {
                 _isPlaying = true;
@@ -50,38 +89,54 @@ const TTSUtils = (() => {
 
             audio.onended = () => {
                 _isPlaying = false;
-                _currentAudio = null;
-                URL.revokeObjectURL(url);
+                _cleanupAudio();
                 if (options.onend) options.onend();
                 resolve();
             };
 
             audio.onerror = (e) => {
+                console.warn('[TTS] Audio element error:', e);
                 _isPlaying = false;
-                _currentAudio = null;
-                URL.revokeObjectURL(url);
+                _cleanupAudio();
                 if (options.onerror) options.onerror(e);
                 reject(e);
             };
 
-            audio.play().catch(err => {
-                _isPlaying = false;
-                _currentAudio = null;
-                URL.revokeObjectURL(url);
-                if (options.onerror) options.onerror(err);
-                reject(err);
-            });
+            // Handle autoplay policy
+            const playPromise = audio.play();
+            if (playPromise !== undefined) {
+                playPromise.catch(err => {
+                    console.warn('[TTS] Autoplay blocked:', err.message);
+                    _isPlaying = false;
+                    _cleanupAudio();
+                    if (options.onerror) options.onerror(err);
+                    reject(err);
+                });
+            }
         });
+    }
+
+    /**
+     * Internal cleanup helper
+     */
+    function _cleanupAudio() {
+        if (_currentAudio) {
+            try {
+                _currentAudio.pause();
+                _currentAudio.removeAttribute('src');
+                _currentAudio.load();
+            } catch (e) { /* ignore */ }
+            _currentAudio = null;
+        }
+        _revokeCurrentURL();
     }
 
     /**
      * Play audio from raw bytes (ArrayBuffer) received via WebSocket
      */
     function playAudioBytes(arrayBuffer, options = {}) {
-        return new Promise((resolve, reject) => {
-            const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
-            playAudioBlob(blob, options).then(resolve).catch(reject);
-        });
+        const blob = new Blob([arrayBuffer], { type: 'audio/mpeg' });
+        return playAudioBlob(blob, options);
     }
 
     // ─── Browser SpeechSynthesis Fallback ──────────────────────────────────
@@ -129,6 +184,12 @@ const TTSUtils = (() => {
      */
     function speakWithBrowserAPI(text, language = 'en', options = {}) {
         return new Promise((resolve, reject) => {
+            if (!_audioEnabled) {
+                if (options.onend) options.onend();
+                resolve();
+                return;
+            }
+
             window.speechSynthesis.cancel();
 
             const utterance = new SpeechSynthesisUtterance(text);
@@ -147,17 +208,33 @@ const TTSUtils = (() => {
 
             utterance.onend = () => {
                 _isPlaying = false;
-                resolve();
                 if (options.onend) options.onend();
+                resolve();
             };
 
             utterance.onerror = (event) => {
                 _isPlaying = false;
-                reject(event.error);
                 if (options.onerror) options.onerror(event);
+                reject(event.error || 'SpeechSynthesis error');
             };
 
             window.speechSynthesis.speak(utterance);
+
+            // Chrome bug: long utterances get stuck. Workaround: resume periodically
+            const resumeInterval = setInterval(() => {
+                if (!window.speechSynthesis.speaking) {
+                    clearInterval(resumeInterval);
+                } else {
+                    window.speechSynthesis.resume();
+                }
+            }, 5000);
+
+            utterance.onend = () => {
+                clearInterval(resumeInterval);
+                _isPlaying = false;
+                if (options.onend) options.onend();
+                resolve();
+            };
         });
     }
 
@@ -171,7 +248,15 @@ const TTSUtils = (() => {
      * @returns {Promise}
      */
     async function speak(text, language = 'en', options = {}) {
-        if (!text || text.trim().length === 0) return;
+        if (!text || text.trim().length === 0) {
+            if (options.onend) options.onend();
+            return;
+        }
+
+        if (!_audioEnabled) {
+            if (options.onend) options.onend();
+            return;
+        }
 
         // Stop any current playback
         stop();
@@ -181,12 +266,12 @@ const TTSUtils = (() => {
             console.log(`[TTS] Using Edge TTS Neural (${language === 'ml' ? 'ml-IN-SobhanaNeural' : 'en-IN-NeerjaExpressiveNeural'})`);
             const audioBlob = await generateServerTTS(text, language);
 
-            if (audioBlob && audioBlob.size > 0) {
+            if (audioBlob && audioBlob.size > 100) {
                 await playAudioBlob(audioBlob, options);
                 return;
             }
 
-            throw new Error('Empty audio response');
+            throw new Error('Empty or too small audio response');
         } catch (err) {
             console.warn('[TTS] Edge TTS failed, falling back to browser:', err.message);
 
@@ -195,6 +280,7 @@ const TTSUtils = (() => {
                 await speakWithBrowserAPI(text, language, options);
             } catch (fallbackErr) {
                 console.error('[TTS] All TTS methods failed:', fallbackErr);
+                _isPlaying = false;
                 // Still call onend so the call flow continues
                 if (options.onend) options.onend();
             }
@@ -206,15 +292,7 @@ const TTSUtils = (() => {
      */
     function stop() {
         _isPlaying = false;
-
-        // Stop Audio element
-        if (_currentAudio) {
-            try {
-                _currentAudio.pause();
-                _currentAudio.currentTime = 0;
-            } catch (e) { /* ignore */ }
-            _currentAudio = null;
-        }
+        _cleanupAudio();
 
         // Stop browser SpeechSynthesis
         try {
@@ -252,6 +330,8 @@ const TTSUtils = (() => {
         speakWithBrowserAPI,
         findBestIndianFemaleVoice,
         getAvailableVoices,
+        setAudioEnabled,
+        isAudioEnabled,
     };
 })();
 

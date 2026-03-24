@@ -7,6 +7,7 @@
  * - Web Speech API for STT (Speech-to-Text)
  * - Edge TTS Neural voices via server (ml-IN-SobhanaNeural, en-IN-NeerjaExpressiveNeural)
  * - Audio waveform visualization
+ * - Speaker toggle button for audio on/off
  * - Call timer, history, and transcript
  */
 
@@ -17,6 +18,7 @@
 const state = {
     callActive: false,
     muted: false,
+    speakerOn: true,   // Speaker/audio output toggle
     language: 'en',
     sessionId: null,
     ws: null,
@@ -33,7 +35,7 @@ const state = {
     isProcessing: false,
     callLogs: [],
     recognitionRestarting: false,
-    pendingAudio: false,  // Waiting for binary audio from WebSocket
+    pendingAudio: false,
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -53,6 +55,7 @@ const els = {
     btnStart: $('#btnStart'),
     btnEnd: $('#btnEnd'),
     btnMute: $('#btnMute'),
+    btnSpeaker: $('#btnSpeaker'),
     liveTranscript: $('#liveTranscript'),
     callLogList: $('#callLogList'),
     modalOverlay: $('#modalOverlay'),
@@ -61,6 +64,16 @@ const els = {
     embedCode: $('#embedCode'),
     widgetUrl: $('#widgetUrl'),
 };
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Utility — Escape HTML to prevent XSS
+// ═══════════════════════════════════════════════════════════════════════════
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Language
@@ -77,6 +90,31 @@ function setLanguage(lang) {
         try {
             state.recognition.lang = lang === 'ml' ? 'ml-IN' : 'en-US';
         } catch (e) { /* ignore */ }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Speaker Toggle
+// ═══════════════════════════════════════════════════════════════════════════
+
+function toggleSpeaker() {
+    state.speakerOn = !state.speakerOn;
+    TTSUtils.setAudioEnabled(state.speakerOn);
+
+    if (els.btnSpeaker) {
+        els.btnSpeaker.classList.toggle('speaker-off', !state.speakerOn);
+        els.btnSpeaker.setAttribute('data-tooltip', state.speakerOn ? 'Speaker On' : 'Speaker Off');
+    }
+
+    if (!state.speakerOn && state.isSpeaking) {
+        // Stop current audio immediately
+        TTSUtils.stop();
+        state.isSpeaking = false;
+        if (state.callActive) {
+            setCallState('listening');
+            setStatus('Listening...', 'listening');
+            startListening();
+        }
     }
 }
 
@@ -139,6 +177,7 @@ function handleWSMessage(data) {
 
         case 'ai_response':
             addTranscriptBubble('ai', data.text);
+            state.isProcessing = false;
             if (data.has_audio) {
                 // Audio will arrive as next binary message
                 state.pendingAudio = true;
@@ -153,6 +192,7 @@ function handleWSMessage(data) {
 
         case 'error':
             console.error('[WS] Error:', data.message);
+            state.isProcessing = false;
             setCallState('listening');
             setStatus('Error occurred. Please try again.', '');
             setTimeout(() => startListening(), 1000);
@@ -174,6 +214,17 @@ function handleAudioData(arrayBuffer) {
     state.pendingAudio = false;
     stopListening();
 
+    // If speaker is off, skip playback but continue flow
+    if (!state.speakerOn) {
+        state.isSpeaking = false;
+        if (state.callActive) {
+            setCallState('listening');
+            setStatus('Listening...', 'listening');
+            startListening();
+        }
+        return;
+    }
+
     setCallState('speaking');
     setStatus('RICSA AI is speaking...', 'speaking');
 
@@ -194,6 +245,7 @@ function handleAudioData(arrayBuffer) {
             state.isSpeaking = false;
             if (state.callActive) {
                 setCallState('listening');
+                setStatus('Listening...', 'listening');
                 startListening();
             }
         },
@@ -202,6 +254,7 @@ function handleAudioData(arrayBuffer) {
         state.isSpeaking = false;
         if (state.callActive) {
             setCallState('listening');
+            setStatus('Listening...', 'listening');
             startListening();
         }
     });
@@ -326,6 +379,7 @@ function sendTranscript(text) {
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
     if (!text || text.length < 2) return;
 
+    state.isProcessing = true;
     setCallState('processing');
     setStatus('Processing...', 'processing');
 
@@ -341,6 +395,16 @@ function sendTranscript(text) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 function speakTextClientSide(text, language) {
+    if (!state.speakerOn) {
+        state.isSpeaking = false;
+        if (state.callActive) {
+            setCallState('listening');
+            setStatus('Listening...', 'listening');
+            startListening();
+        }
+        return;
+    }
+
     state.isSpeaking = true;
     stopListening();
 
@@ -362,6 +426,7 @@ function speakTextClientSide(text, language) {
             state.isSpeaking = false;
             if (state.callActive) {
                 setCallState('listening');
+                setStatus('Listening...', 'listening');
                 startListening();
             }
         },
@@ -370,6 +435,7 @@ function speakTextClientSide(text, language) {
         state.isSpeaking = false;
         if (state.callActive) {
             setCallState('listening');
+            setStatus('Listening...', 'listening');
             startListening();
         }
     });
@@ -402,6 +468,7 @@ function drawWaveform() {
     if (!state.analyser || !state.callActive) return;
 
     const canvas = els.waveformCanvas;
+    if (!canvas) return;
     const ctx = canvas.getContext('2d');
     const bufferLength = state.analyser.frequencyBinCount;
     const dataArray = new Uint8Array(bufferLength);
@@ -467,7 +534,7 @@ function stopAudioVisualization() {
         state.mediaStream = null;
     }
     if (state.audioContext) {
-        state.audioContext.close();
+        state.audioContext.close().catch(() => {});
         state.audioContext = null;
     }
 }
@@ -499,6 +566,7 @@ async function startCall() {
         els.btnStart.style.display = 'none';
         els.btnEnd.style.display = 'flex';
         els.btnMute.style.display = 'flex';
+        if (els.btnSpeaker) els.btnSpeaker.style.display = 'flex';
         els.callTimer.classList.add('active');
         els.waveformContainer.classList.add('active');
         els.liveTranscript.classList.add('active');
@@ -533,14 +601,18 @@ function endCall() {
     // Stop all audio
     TTSUtils.stop();
     state.isSpeaking = false;
+    state.isProcessing = false;
+    state.pendingAudio = false;
 
     // Stop listening
     stopListening();
 
     // Send end call message
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-        state.ws.send(JSON.stringify({ type: 'end_call' }));
-        state.ws.close();
+        try {
+            state.ws.send(JSON.stringify({ type: 'end_call' }));
+            state.ws.close();
+        } catch (e) { /* ignore */ }
     }
 
     // Stop audio
@@ -561,6 +633,7 @@ function resetCallUI() {
     els.btnStart.style.display = 'flex';
     els.btnEnd.style.display = 'none';
     els.btnMute.style.display = 'none';
+    if (els.btnSpeaker) els.btnSpeaker.style.display = 'none';
     els.callTimer.classList.remove('active');
     els.waveformContainer.classList.remove('active');
     els.aiAvatar.classList.remove('active', 'speaking');
@@ -608,17 +681,25 @@ function setCallState(callState) {
 }
 
 function setStatus(text, className) {
+    if (!els.callStatus) return;
     els.callStatus.textContent = text;
     els.callStatus.className = 'call-status-text' + (className ? ' ' + className : '');
 }
 
 function addTranscriptBubble(role, text) {
+    if (!els.liveTranscript) return;
     const bubble = document.createElement('div');
     bubble.className = `transcript-bubble ${role}`;
-    bubble.innerHTML = `
-        <div class="role">${role === 'user' ? 'You' : 'RICSA AI'}</div>
-        <div>${text}</div>
-    `;
+
+    const roleLabel = document.createElement('div');
+    roleLabel.className = 'role';
+    roleLabel.textContent = role === 'user' ? 'You' : 'RICSA AI';
+
+    const textDiv = document.createElement('div');
+    textDiv.textContent = text;  // Safe — no innerHTML
+
+    bubble.appendChild(roleLabel);
+    bubble.appendChild(textDiv);
     els.liveTranscript.appendChild(bubble);
     els.liveTranscript.scrollTop = els.liveTranscript.scrollHeight;
 }
@@ -644,7 +725,7 @@ function updateTimer() {
     const elapsed = Math.floor((Date.now() - state.callStartTime) / 1000);
     const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
     const secs = String(elapsed % 60).padStart(2, '0');
-    els.callTimer.textContent = `${mins}:${secs}`;
+    if (els.callTimer) els.callTimer.textContent = `${mins}:${secs}`;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -663,6 +744,8 @@ async function fetchCallLogs() {
 }
 
 function renderCallLogs() {
+    if (!els.callLogList) return;
+
     if (state.callLogs.length === 0) {
         els.callLogList.innerHTML = `
             <div class="empty-state">
@@ -688,7 +771,7 @@ function renderCallLogs() {
             <div class="call-log-item" onclick="showCallDetail(${i})">
                 <div class="call-log-header">
                     <span class="call-log-id">Call #${state.callLogs.length - i}</span>
-                    <span class="call-log-time">${startDate.toLocaleString()}</span>
+                    <span class="call-log-time">${escapeHtml(startDate.toLocaleString())}</span>
                 </div>
                 <div class="call-log-meta">
                     <span>Duration: ${mins}m ${secs}s</span>
@@ -709,19 +792,22 @@ function showCallDetail(index) {
     if (!log.transcript || log.transcript.length === 0) {
         els.modalBody.innerHTML = '<p style="color: var(--text-muted); text-align: center;">No transcript available</p>';
     } else {
-        els.modalBody.innerHTML = log.transcript.map(item => `
-            <div class="modal-transcript-item">
-                <div class="modal-transcript-avatar ${item.role === 'user' ? 'user-avatar' : 'ai-avatar'}">
-                    ${item.role === 'user' ? 'You' : 'AI'}
-                </div>
-                <div class="modal-transcript-text">
-                    <div class="name ${item.role === 'user' ? 'user-name' : 'ai-name'}">
-                        ${item.role === 'user' ? 'Customer' : 'RICSA AI'}
+        els.modalBody.innerHTML = log.transcript.map(item => {
+            const safeText = escapeHtml(item.text);
+            return `
+                <div class="modal-transcript-item">
+                    <div class="modal-transcript-avatar ${item.role === 'user' ? 'user-avatar' : 'ai-avatar'}">
+                        ${item.role === 'user' ? 'You' : 'AI'}
                     </div>
-                    <div class="text">${item.text}</div>
+                    <div class="modal-transcript-text">
+                        <div class="name ${item.role === 'user' ? 'user-name' : 'ai-name'}">
+                            ${item.role === 'user' ? 'Customer' : 'RICSA AI'}
+                        </div>
+                        <div class="text">${safeText}</div>
+                    </div>
                 </div>
-            </div>
-        `).join('');
+            `;
+        }).join('');
     }
 
     els.modalOverlay.classList.add('active');
@@ -751,8 +837,8 @@ function switchTab(tabName) {
 
 function updateEmbedUrl() {
     const baseUrl = `${location.protocol}//${location.host}`;
-    els.widgetUrl.textContent = baseUrl;
-    els.embedCode.innerHTML = `&lt;script src="${baseUrl}/widget.js"&gt;&lt;/script&gt;`;
+    if (els.widgetUrl) els.widgetUrl.textContent = baseUrl;
+    if (els.embedCode) els.embedCode.innerHTML = `&lt;script src="${escapeHtml(baseUrl)}/widget.js"&gt;&lt;/script&gt;`;
 }
 
 function copyEmbedCode() {
@@ -760,8 +846,10 @@ function copyEmbedCode() {
     const code = `<script src="${baseUrl}/widget.js"><\/script>`;
     navigator.clipboard.writeText(code).then(() => {
         const btn = document.querySelector('.copy-btn');
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = 'Copy Embed Code'; }, 2000);
+        if (btn) {
+            btn.textContent = 'Copied!';
+            setTimeout(() => { btn.textContent = 'Copy Embed Code'; }, 2000);
+        }
     });
 }
 
@@ -781,6 +869,9 @@ document.addEventListener('keydown', (e) => {
     if (e.code === 'KeyM' && state.callActive) {
         toggleMute();
     }
+    if (e.code === 'KeyS' && state.callActive && !e.ctrlKey && !e.metaKey) {
+        toggleSpeaker();
+    }
     if (e.code === 'Escape') {
         closeModal();
     }
@@ -797,5 +888,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Preload browser voices as fallback
     if (window.speechSynthesis) {
         window.speechSynthesis.getVoices();
+    }
+
+    // Initialize speaker button state
+    if (els.btnSpeaker) {
+        els.btnSpeaker.style.display = 'none';
     }
 });

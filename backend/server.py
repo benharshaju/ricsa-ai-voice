@@ -6,6 +6,7 @@ Edge TTS Neural Voice Integration
 
 import os
 import io
+import re
 import json
 import uuid
 import asyncio
@@ -18,6 +19,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Requ
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 from openai import OpenAI
 import edge_tts
 
@@ -80,6 +82,17 @@ IMPORTANT:
 - NEVER use numbered lists - just speak in flowing sentences
 - Do NOT use emojis"""
 
+# ─── Pydantic Models ────────────────────────────────────────────────────────
+
+class TTSRequest(BaseModel):
+    text: str
+    language: str = "en"
+
+class ChatRequest(BaseModel):
+    session_id: Optional[str] = None
+    message: str
+    language: str = "en"
+
 # ─── App Setup ───────────────────────────────────────────────────────────
 
 app = FastAPI(title="RICSA AI Voice Receptionist")
@@ -96,23 +109,26 @@ app.add_middleware(
 client = OpenAI()
 MODEL = "gemini-2.5-flash"
 
-# In-memory storage for call logs
+# In-memory storage for call logs (capped at 100)
+MAX_CALL_LOGS = 100
 call_logs: List[Dict] = []
 active_sessions: Dict[str, Dict] = {}
 
 # ─── Edge TTS Helper ────────────────────────────────────────────────────────
 
+def _clean_text_for_tts(text: str) -> str:
+    """Clean text for TTS - remove markdown artifacts and formatting."""
+    clean = text.replace("**", "").replace("*", "").replace("#", "")
+    clean = clean.replace("- ", " ").replace("• ", " ")
+    clean = re.sub(r'\d+[\.\)]\s+', ' ', clean)
+    clean = re.sub(r'\s+', ' ', clean)
+    return clean.strip()
+
+
 async def generate_speech(text: str, language: str = "en") -> bytes:
     """Generate speech audio using Edge TTS neural voices."""
     voice = VOICE_MAP.get(language, VOICE_MAP["en"])
-
-    # Clean text for TTS - remove markdown artifacts
-    clean_text = text.replace("**", "").replace("*", "").replace("#", "")
-    clean_text = clean_text.replace("- ", "").replace("• ", "")
-    # Remove numbered list patterns like "1. " or "1) "
-    import re
-    clean_text = re.sub(r'\d+[\.\)]\s+', '', clean_text)
-    clean_text = clean_text.strip()
+    clean_text = _clean_text_for_tts(text)
 
     if not clean_text:
         return b""
@@ -125,7 +141,10 @@ async def generate_speech(text: str, language: str = "en") -> bytes:
             if chunk["type"] == "audio":
                 audio_data.write(chunk["data"])
 
-        return audio_data.getvalue()
+        result = audio_data.getvalue()
+        if len(result) > 0:
+            return result
+        raise Exception("Empty audio output")
     except Exception as e:
         print(f"[TTS] Error with voice {voice}: {e}")
         # Try fallback voice
@@ -167,15 +186,12 @@ async def clear_call_logs():
 
 
 @app.post("/api/tts")
-async def tts_endpoint(request: dict):
+async def tts_endpoint(request: TTSRequest):
     """Generate speech audio from text using Edge TTS neural voices."""
-    text = request.get("text", "")
-    language = request.get("language", "en")
-
-    if not text.strip():
+    if not request.text.strip():
         raise HTTPException(status_code=400, detail="No text provided")
 
-    audio_bytes = await generate_speech(text, language)
+    audio_bytes = await generate_speech(request.text, request.language)
 
     if not audio_bytes:
         raise HTTPException(status_code=500, detail="TTS generation failed")
@@ -185,6 +201,7 @@ async def tts_endpoint(request: dict):
         media_type="audio/mpeg",
         headers={
             "Content-Disposition": "inline; filename=speech.mp3",
+            "Content-Length": str(len(audio_bytes)),
             "Cache-Control": "no-cache",
         },
     )
@@ -201,11 +218,11 @@ async def list_voices():
 
 
 @app.post("/api/chat")
-async def chat_endpoint(request: dict):
+async def chat_endpoint(request: ChatRequest):
     """REST endpoint for text-based chat (fallback)"""
-    session_id = request.get("session_id", str(uuid.uuid4()))
-    message = request.get("message", "")
-    language = request.get("language", "en")
+    session_id = request.session_id or str(uuid.uuid4())
+    message = request.message
+    language = request.language
 
     if session_id not in active_sessions:
         active_sessions[session_id] = {
@@ -348,6 +365,9 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                     "message_count": len(session.get("transcript", [])),
                 }
                 call_logs.insert(0, call_log)
+                # Cap call logs
+                while len(call_logs) > MAX_CALL_LOGS:
+                    call_logs.pop()
 
                 await websocket.send_json({
                     "type": "call_ended",
@@ -375,6 +395,8 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                 "message_count": len(session.get("transcript", [])),
             }
             call_logs.insert(0, call_log)
+            while len(call_logs) > MAX_CALL_LOGS:
+                call_logs.pop()
             del active_sessions[session_id]
     except Exception as e:
         print(f"WebSocket error: {e}")

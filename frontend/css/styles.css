@@ -431,6 +431,73 @@ body {
     color: var(--danger);
 }
 
+/* Speaker Toggle Button */
+.call-btn-speaker {
+    width: 48px;
+    height: 48px;
+    background: rgba(0, 200, 83, 0.15);
+    border: 1px solid rgba(0, 200, 83, 0.3);
+    color: var(--success);
+    display: none;
+    position: relative;
+}
+
+.call-btn-speaker:hover {
+    background: rgba(0, 200, 83, 0.25);
+    color: #00e676;
+    transform: scale(1.1);
+}
+
+.call-btn-speaker.speaker-off {
+    background: rgba(244, 67, 54, 0.15);
+    border-color: rgba(244, 67, 54, 0.3);
+    color: var(--danger);
+}
+
+.call-btn-speaker.speaker-off:hover {
+    background: rgba(244, 67, 54, 0.25);
+    color: #ff5252;
+}
+
+.call-btn-speaker .speaker-on-icon {
+    display: block;
+}
+
+.call-btn-speaker .speaker-off-icon {
+    display: none;
+}
+
+.call-btn-speaker.speaker-off .speaker-on-icon {
+    display: none;
+}
+
+.call-btn-speaker.speaker-off .speaker-off-icon {
+    display: block;
+}
+
+/* Tooltip for buttons */
+.call-btn[data-tooltip]::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: -28px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(0, 0, 0, 0.85);
+    color: white;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 4px 8px;
+    border-radius: 4px;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+}
+
+.call-btn[data-tooltip]:hover::after {
+    opacity: 1;
+}
+
 /* Live Transcript */
 .live-transcript {
     width: 100%;
