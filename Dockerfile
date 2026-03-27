@@ -3,7 +3,7 @@ FROM python:3.11-slim
 WORKDIR /app
 
 # Install dependencies
-RUN pip install --no-cache-dir fastapi uvicorn openai websockets edge-tts
+RUN pip install --no-cache-dir fastapi uvicorn openai websockets edge-tts slowapi
 
 # Copy application code
 COPY backend/ ./backend/

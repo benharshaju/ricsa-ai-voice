@@ -124,7 +124,7 @@ function toggleSpeaker() {
 
 function connectWebSocket() {
     return new Promise((resolve, reject) => {
-        state.sessionId = 'call_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
+        state.sessionId = 'call_' + crypto.randomUUID().replace(/-/g, '');
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${location.host}/ws/voice/${state.sessionId}`;
 
