@@ -9,19 +9,29 @@ import io
 import re
 import json
 import uuid
+import logging
 import asyncio
 import pathlib
 import tempfile
+from collections import defaultdict
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request, Header, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from openai import OpenAI
 import edge_tts
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+
+# ─── Logging ─────────────────────────────────────────────────────────────────
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -36,6 +46,14 @@ VOICE_FALLBACK = {
     "en": "en-IN-NeerjaNeural",
     "ml": "ml-IN-SobhanaNeural",
 }
+
+# Input limits
+MAX_TRANSCRIPT_LENGTH = 1000   # characters for user speech
+MAX_TTS_LENGTH = 2000          # characters for TTS text
+MAX_AUDIO_BYTES = 1_000_000    # 1 MB per binary WebSocket frame
+
+# Admin authentication (optional — if unset, call-log endpoints return 503)
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN")
 
 RICSA_SYSTEM_PROMPT = """You are RICSA AI - the professional AI Sales Executive of Riffa Cars Showroom, Bahrain.
 
@@ -97,12 +115,21 @@ class ChatRequest(BaseModel):
 
 app = FastAPI(title="RICSA AI Voice Receptionist")
 
+# Rate limiter
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# CORS — restrict to allowed origins from environment; default to no cross-origin access
+_raw_origins = os.environ.get("ALLOWED_ORIGINS", "")
+_allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_allowed_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # OpenAI client (pre-configured via environment)
@@ -113,6 +140,17 @@ MODEL = "gemini-2.5-flash"
 MAX_CALL_LOGS = 100
 call_logs: List[Dict] = []
 active_sessions: Dict[str, Dict] = {}
+
+# WebSocket session → originating IP (prevents session hijacking)
+session_ip_map: Dict[str, str] = {}
+
+# ─── Admin Auth Dependency ───────────────────────────────────────────────────
+
+def require_admin(authorization: Optional[str] = Header(None)):
+    if not ADMIN_TOKEN:
+        raise HTTPException(status_code=503, detail="Admin access not configured")
+    if authorization != f"Bearer {ADMIN_TOKEN}":
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 # ─── Edge TTS Helper ────────────────────────────────────────────────────────
 
@@ -146,7 +184,7 @@ async def generate_speech(text: str, language: str = "en") -> bytes:
             return result
         raise Exception("Empty audio output")
     except Exception as e:
-        print(f"[TTS] Error with voice {voice}: {e}")
+        logger.error(f"TTS error with voice {voice}: {e}")
         # Try fallback voice
         fallback = VOICE_FALLBACK.get(language, VOICE_FALLBACK["en"])
         if fallback != voice:
@@ -158,7 +196,7 @@ async def generate_speech(text: str, language: str = "en") -> bytes:
                         audio_data.write(chunk["data"])
                 return audio_data.getvalue()
             except Exception as e2:
-                print(f"[TTS] Fallback also failed: {e2}")
+                logger.error(f"TTS fallback also failed: {e2}")
         return b""
 
 
@@ -166,32 +204,31 @@ async def generate_speech(text: str, language: str = "en") -> bytes:
 
 @app.get("/api/health")
 async def health_check():
-    return {
-        "status": "ok",
-        "service": "RICSA AI Voice Receptionist",
-        "tts_engine": "Edge TTS Neural",
-        "voices": VOICE_MAP,
-    }
+    return {"status": "ok"}
 
 
-@app.get("/api/call-logs")
+@app.get("/api/call-logs", dependencies=[Depends(require_admin)])
 async def get_call_logs():
     return JSONResponse(content={"logs": call_logs})
 
 
-@app.delete("/api/call-logs")
+@app.delete("/api/call-logs", dependencies=[Depends(require_admin)])
 async def clear_call_logs():
     call_logs.clear()
     return JSONResponse(content={"status": "cleared"})
 
 
 @app.post("/api/tts")
-async def tts_endpoint(request: TTSRequest):
+@limiter.limit("60/minute")
+async def tts_endpoint(request: Request, body: TTSRequest):
     """Generate speech audio from text using Edge TTS neural voices."""
-    if not request.text.strip():
+    if not body.text.strip():
         raise HTTPException(status_code=400, detail="No text provided")
 
-    audio_bytes = await generate_speech(request.text, request.language)
+    if len(body.text) > MAX_TTS_LENGTH:
+        raise HTTPException(status_code=400, detail="Text too long")
+
+    audio_bytes = await generate_speech(body.text, body.language)
 
     if not audio_bytes:
         raise HTTPException(status_code=500, detail="TTS generation failed")
@@ -218,11 +255,15 @@ async def list_voices():
 
 
 @app.post("/api/chat")
-async def chat_endpoint(request: ChatRequest):
+@limiter.limit("30/minute")
+async def chat_endpoint(request: Request, body: ChatRequest):
     """REST endpoint for text-based chat (fallback)"""
-    session_id = request.session_id or str(uuid.uuid4())
-    message = request.message
-    language = request.language
+    if len(body.message) > MAX_TRANSCRIPT_LENGTH:
+        raise HTTPException(status_code=400, detail="Message too long")
+
+    session_id = body.session_id or str(uuid.uuid4())
+    message = body.message
+    language = body.language
 
     if session_id not in active_sessions:
         active_sessions[session_id] = {
@@ -249,7 +290,8 @@ async def chat_endpoint(request: ChatRequest):
             "response": ai_message,
         })
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Chat error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 # ─── WebSocket for Real-time Voice Chat ──────────────────────────────────────
@@ -257,6 +299,13 @@ async def chat_endpoint(request: ChatRequest):
 @app.websocket("/ws/voice/{session_id}")
 async def voice_websocket(websocket: WebSocket, session_id: str):
     await websocket.accept()
+
+    # Bind session to the connecting IP to prevent session hijacking
+    client_ip = websocket.client.host if websocket.client else "unknown"
+    if session_id in session_ip_map and session_ip_map[session_id] != client_ip:
+        await websocket.close(code=4003, reason="Session owned by another client")
+        return
+    session_ip_map[session_id] = client_ip
 
     # Initialize session
     if session_id not in active_sessions:
@@ -283,7 +332,7 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
 
             if msg_type == "transcript":
                 # User's speech-to-text result
-                user_text = data.get("text", "").strip()
+                user_text = data.get("text", "").strip()[:MAX_TRANSCRIPT_LENGTH]
                 language = data.get("language", "en")
 
                 if not user_text:
@@ -349,10 +398,18 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                         await websocket.send_bytes(audio_bytes)
 
                 except Exception as e:
+                    logger.error(f"AI processing error for session {session_id}: {e}", exc_info=True)
                     await websocket.send_json({
                         "type": "error",
-                        "message": f"AI processing error: {str(e)}",
+                        "message": "AI processing error. Please try again.",
                     })
+
+            elif msg_type == "audio":
+                # Binary audio frame validation — ignore oversized frames
+                audio_bytes = data.get("data", b"")
+                if isinstance(audio_bytes, (bytes, bytearray)) and len(audio_bytes) > MAX_AUDIO_BYTES:
+                    logger.warning(f"Oversized audio frame from session {session_id}, ignoring")
+                    continue
 
             elif msg_type == "end_call":
                 # Log the call
@@ -377,6 +434,7 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
                 # Clean up session
                 if session_id in active_sessions:
                     del active_sessions[session_id]
+                session_ip_map.pop(session_id, None)
                 break
 
             elif msg_type == "ping":
@@ -398,10 +456,12 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
             while len(call_logs) > MAX_CALL_LOGS:
                 call_logs.pop()
             del active_sessions[session_id]
+        session_ip_map.pop(session_id, None)
     except Exception as e:
-        print(f"WebSocket error: {e}")
+        logger.error(f"WebSocket error for session {session_id}: {e}", exc_info=True)
         if session_id in active_sessions:
             del active_sessions[session_id]
+        session_ip_map.pop(session_id, None)
 
 
 # ─── Serve Frontend ─────────────────────────────────────────────────────

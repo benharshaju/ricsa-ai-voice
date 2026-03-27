@@ -2,11 +2,12 @@
 """Deploy RICSA AI to Hostinger VPS - clone repo at runtime inside container"""
 import json
 import os
+import sys
 import requests
 import time
 
-API_KEY = "uEN0GMW0hduYDBxMsY0OqS9zqVvIcPNjx4mK9rRx4dfb719c"
-VPS_ID = "1473479"
+API_KEY = os.environ.get("HOSTINGER_API_KEY") or sys.exit("Error: HOSTINGER_API_KEY environment variable is not set")
+VPS_ID = os.environ.get("HOSTINGER_VPS_ID") or sys.exit("Error: HOSTINGER_VPS_ID environment variable is not set")
 BASE_URL = "https://developers.hostinger.com/api/vps/v1/virtual-machines"
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",
@@ -27,7 +28,7 @@ COMPOSE_CONTENT = """services:
           cp -r /tmp/repo/* /app/ &&
           rm -rf /tmp/repo;
         fi &&
-        pip install --no-cache-dir fastapi uvicorn openai websockets edge-tts aiofiles > /dev/null 2>&1 &&
+        pip install --no-cache-dir fastapi uvicorn openai websockets edge-tts aiofiles slowapi > /dev/null 2>&1 &&
         python3 backend/server.py
       "
     volumes:
