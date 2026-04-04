@@ -201,40 +201,36 @@ const TTSUtils = (() => {
             utterance.pitch = language === 'ml' ? 1.15 : 1.1;
             utterance.volume = 1.0;
 
+            // Chrome bug: long utterances get stuck. Workaround: resume periodically
+            let resumeInterval = null;
+
             utterance.onstart = () => {
                 _isPlaying = true;
+                resumeInterval = setInterval(() => {
+                    if (!window.speechSynthesis.speaking) {
+                        clearInterval(resumeInterval);
+                    } else {
+                        window.speechSynthesis.resume();
+                    }
+                }, 5000);
                 if (options.onstart) options.onstart();
             };
 
             utterance.onend = () => {
+                if (resumeInterval) clearInterval(resumeInterval);
                 _isPlaying = false;
                 if (options.onend) options.onend();
                 resolve();
             };
 
             utterance.onerror = (event) => {
+                if (resumeInterval) clearInterval(resumeInterval);
                 _isPlaying = false;
                 if (options.onerror) options.onerror(event);
                 reject(event.error || 'SpeechSynthesis error');
             };
 
             window.speechSynthesis.speak(utterance);
-
-            // Chrome bug: long utterances get stuck. Workaround: resume periodically
-            const resumeInterval = setInterval(() => {
-                if (!window.speechSynthesis.speaking) {
-                    clearInterval(resumeInterval);
-                } else {
-                    window.speechSynthesis.resume();
-                }
-            }, 5000);
-
-            utterance.onend = () => {
-                clearInterval(resumeInterval);
-                _isPlaying = false;
-                if (options.onend) options.onend();
-                resolve();
-            };
         });
     }
 

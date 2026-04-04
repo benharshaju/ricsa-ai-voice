@@ -524,7 +524,7 @@
 
     function wConnectWS() {
         return new Promise((resolve, reject) => {
-            wState.sessionId = 'wgt_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
+            wState.sessionId = 'wgt_' + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : Date.now() + '_' + Math.random().toString(36).substr(2, 10));
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
             const url = `${proto}//${WIDGET_ORIGIN.replace(/^https?:\/\//, '')}/ws/voice/${wState.sessionId}`;
             wState.ws = new WebSocket(url);

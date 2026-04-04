@@ -16,6 +16,7 @@ import tempfile
 from collections import defaultdict
 from datetime import datetime
 from typing import Dict, List, Optional
+import time as _time
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request, Header, Depends
 from fastapi.staticfiles import StaticFiles
@@ -51,6 +52,14 @@ VOICE_FALLBACK = {
 MAX_TRANSCRIPT_LENGTH = 1000   # characters for user speech
 MAX_TTS_LENGTH = 2000          # characters for TTS text
 MAX_AUDIO_BYTES = 1_000_000    # 1 MB per binary WebSocket frame
+
+# Validation
+VALID_LANGUAGES = {"en", "ml"}
+SESSION_ID_PATTERN = re.compile(r'^[a-zA-Z0-9_-]{1,80}$')
+
+# WebSocket rate limiting: max messages per window
+WS_RATE_LIMIT_WINDOW = 60      # seconds
+WS_RATE_LIMIT_MAX = 30         # max transcript messages per window
 
 # Admin authentication (optional — if unset, call-log endpoints return 503)
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN")
@@ -106,10 +115,18 @@ class TTSRequest(BaseModel):
     text: str
     language: str = "en"
 
+    @property
+    def validated_language(self) -> str:
+        return self.language if self.language in VALID_LANGUAGES else "en"
+
 class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     message: str
     language: str = "en"
+
+    @property
+    def validated_language(self) -> str:
+        return self.language if self.language in VALID_LANGUAGES else "en"
 
 # ─── App Setup ───────────────────────────────────────────────────────────
 
@@ -131,6 +148,16 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
+
+# Security headers middleware
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "microphone=(self), camera=()"
+    return response
 
 # OpenAI client (pre-configured via environment)
 client = OpenAI()
@@ -228,7 +255,7 @@ async def tts_endpoint(request: Request, body: TTSRequest):
     if len(body.text) > MAX_TTS_LENGTH:
         raise HTTPException(status_code=400, detail="Text too long")
 
-    audio_bytes = await generate_speech(body.text, body.language)
+    audio_bytes = await generate_speech(body.text, body.validated_language)
 
     if not audio_bytes:
         raise HTTPException(status_code=500, detail="TTS generation failed")
@@ -262,8 +289,10 @@ async def chat_endpoint(request: Request, body: ChatRequest):
         raise HTTPException(status_code=400, detail="Message too long")
 
     session_id = body.session_id or str(uuid.uuid4())
+    if body.session_id and not SESSION_ID_PATTERN.match(body.session_id):
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
     message = body.message
-    language = body.language
+    language = body.validated_language
 
     if session_id not in active_sessions:
         active_sessions[session_id] = {
@@ -298,7 +327,15 @@ async def chat_endpoint(request: Request, body: ChatRequest):
 
 @app.websocket("/ws/voice/{session_id}")
 async def voice_websocket(websocket: WebSocket, session_id: str):
+    # Validate session_id format before accepting
+    if not SESSION_ID_PATTERN.match(session_id):
+        await websocket.close(code=4001, reason="Invalid session ID format")
+        return
+
     await websocket.accept()
+
+    # Per-session message rate tracking
+    ws_msg_timestamps: List[float] = []
 
     # Bind session to the connecting IP to prevent session hijacking
     client_ip = websocket.client.host if websocket.client else "unknown"
@@ -331,9 +368,21 @@ async def voice_websocket(websocket: WebSocket, session_id: str):
             msg_type = data.get("type", "")
 
             if msg_type == "transcript":
+                # Rate limit transcript messages
+                now = _time.monotonic()
+                ws_msg_timestamps = [t for t in ws_msg_timestamps if now - t < WS_RATE_LIMIT_WINDOW]
+                if len(ws_msg_timestamps) >= WS_RATE_LIMIT_MAX:
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": "Too many messages. Please slow down.",
+                    })
+                    continue
+                ws_msg_timestamps.append(now)
+
                 # User's speech-to-text result
                 user_text = data.get("text", "").strip()[:MAX_TRANSCRIPT_LENGTH]
-                language = data.get("language", "en")
+                raw_lang = data.get("language", "en")
+                language = raw_lang if raw_lang in VALID_LANGUAGES else "en"
 
                 if not user_text:
                     continue

@@ -6,8 +6,8 @@ import requests
 import sys
 import time
 
-API_KEY = "uEN0GMW0hduYDBxMsY0OqS9zqVvIcPNjx4mK9rRx4dfb719c"
-VPS_ID = "1473479"
+API_KEY = os.environ.get("HOSTINGER_API_KEY") or sys.exit("Error: HOSTINGER_API_KEY environment variable is not set")
+VPS_ID = os.environ.get("HOSTINGER_VPS_ID") or sys.exit("Error: HOSTINGER_VPS_ID environment variable is not set")
 BASE_URL = "https://developers.hostinger.com/api/vps/v1/virtual-machines"
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}",

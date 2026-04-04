@@ -1,4 +1,10 @@
 __pycache__/
 *.pyc
+*.log
 server.log
 .env
+.env.*
+*.pem
+*.key
+node_modules/
+verification_notes.txt
