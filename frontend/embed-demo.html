@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Riffa Cars Showroom — Embed Demo</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #f5f5f5;
+            color: #333;
+        }
+        .demo-banner {
+            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            color: white;
+            text-align: center;
+            padding: 12px;
+            font-size: 13px;
+            border-bottom: 2px solid #e94560;
+        }
+        .demo-banner strong { color: #e94560; }
+
+        header {
+            background: white;
+            padding: 20px 40px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.08);
+        }
+        .logo-area {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .logo-box {
+            width: 48px; height: 48px;
+            background: linear-gradient(135deg, #e94560, #f0c040);
+            border-radius: 12px;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: 800; font-size: 18px; color: white;
+        }
+        .logo-text h2 { font-size: 20px; color: #1a1a2e; }
+        .logo-text span { font-size: 12px; color: #888; }
+
+        nav a {
+            margin-left: 24px;
+            text-decoration: none;
+            color: #555;
+            font-size: 14px;
+            font-weight: 500;
+        }
+        nav a:hover { color: #e94560; }
+
+        .hero {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            color: white;
+            padding: 80px 40px;
+            text-align: center;
+        }
+        .hero h1 {
+            font-size: 42px;
+            font-weight: 800;
+            margin-bottom: 16px;
+            background: linear-gradient(135deg, #fff, #f0c040);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .hero p {
+            font-size: 18px;
+            color: #a0a0b8;
+            max-width: 600px;
+            margin: 0 auto 32px;
+        }
+        .hero-btn {
+            display: inline-block;
+            padding: 14px 32px;
+            background: linear-gradient(135deg, #e94560, #ff6b81);
+            color: white;
+            border-radius: 8px;
+            text-decoration: none;
+            font-weight: 600;
+            font-size: 16px;
+        }
+
+        .features {
+            padding: 60px 40px;
+            max-width: 1000px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 24px;
+        }
+        .feature-card {
+            background: white;
+            padding: 32px;
+            border-radius: 16px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.06);
+            text-align: center;
+        }
+        .feature-card .icon {
+            font-size: 36px;
+            margin-bottom: 16px;
+        }
+        .feature-card h3 {
+            font-size: 18px;
+            margin-bottom: 8px;
+            color: #1a1a2e;
+        }
+        .feature-card p {
+            font-size: 14px;
+            color: #666;
+            line-height: 1.6;
+        }
+
+        .cta-section {
+            background: #1a1a2e;
+            color: white;
+            padding: 60px 40px;
+            text-align: center;
+        }
+        .cta-section h2 { font-size: 28px; margin-bottom: 12px; }
+        .cta-section p { color: #a0a0b8; margin-bottom: 24px; }
+
+        footer {
+            background: #0f0f1a;
+            color: #6b6b80;
+            text-align: center;
+            padding: 24px;
+            font-size: 13px;
+        }
+
+        @media (max-width: 768px) {
+            .features { grid-template-columns: 1fr; }
+            .hero h1 { font-size: 28px; }
+            nav { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <div class="demo-banner">
+        This is a <strong>demo page</strong> showing the RICSA AI widget embedded on a sample website. Look for the floating button in the bottom-right corner.
+    </div>
+
+    <header>
+        <div class="logo-area">
+            <div class="logo-box">RC</div>
+            <div class="logo-text">
+                <h2>Riffa Cars</h2>
+                <span>Bahrain's Trusted Used Car Showroom</span>
+            </div>
+        </div>
+        <nav>
+            <a href="#">Home</a>
+            <a href="#">Inventory</a>
+            <a href="#">About</a>
+            <a href="#">Contact</a>
+        </nav>
+    </header>
+
+    <section class="hero">
+        <h1>Find Your Dream Car Today</h1>
+        <p>200+ quality-inspected certified used cars from top brands. 8+ years of trusted service in Bahrain.</p>
+        <a href="#" class="hero-btn">Browse Inventory</a>
+    </section>
+
+    <section class="features">
+        <div class="feature-card">
+            <div class="icon">🚗</div>
+            <h3>200+ Cars</h3>
+            <p>Browse our extensive collection of certified used cars from top brands worldwide.</p>
+        </div>
+        <div class="feature-card">
+            <div class="icon">✅</div>
+            <h3>Quality Inspected</h3>
+            <p>Every car undergoes thorough quality inspection before being added to our showroom.</p>
+        </div>
+        <div class="feature-card">
+            <div class="icon">🤝</div>
+            <h3>Sell & Exchange</h3>
+            <p>We buy your old car or offer exchange deals. Get the best value for your vehicle.</p>
+        </div>
+    </section>
+
+    <section class="cta-section">
+        <h2>Talk to Our AI Assistant</h2>
+        <p>Click the phone button in the bottom-right corner to speak with RICSA AI, our virtual sales executive.</p>
+    </section>
+
+    <footer>
+        &copy; 2024 Riffa Cars Showroom W.L.L. — Bahrain | This is a demo page for the RICSA AI widget
+    </footer>
+
+    <!-- RICSA AI Widget — Single line embed -->
+    <script src="/widget.js"></script>
+</body>
+</html>

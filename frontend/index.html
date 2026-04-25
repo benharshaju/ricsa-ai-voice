@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RICSA AI — Riffa Cars Voice Receptionist</title>
+    <meta name="description" content="AI-powered voice receptionist for Riffa Cars Showroom, Bahrain. Speak with our AI sales executive about certified used cars.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚗</text></svg>">
+    <script src="/js/tts-utils.js"></script>
+</head>
+<body>
+    <div class="bg-gradient"></div>
+
+    <div class="app-container">
+        <!-- ═══ Header ═══ -->
+        <header class="header">
+            <div class="header-brand">
+                <div class="brand-logo">RC</div>
+                <div class="brand-info">
+                    <h1>RICSA AI</h1>
+                    <span>Riffa Cars Showroom &bull; Bahrain</span>
+                </div>
+            </div>
+            <div class="header-actions">
+                <div class="header-status">
+                    <div class="status-dot"></div>
+                    <span>AI Online</span>
+                </div>
+                <div class="lang-selector">
+                    <button class="lang-btn active" data-lang="en" onclick="setLanguage('en')">English</button>
+                    <button class="lang-btn" data-lang="ml" onclick="setLanguage('ml')">മലയാളം</button>
+                </div>
+            </div>
+        </header>
+
+        <!-- ═══ Main Content ═══ -->
+        <div class="main-content">
+            <!-- ─── Call Panel ─── -->
+            <div class="call-panel">
+                <div class="call-visual">
+                    <!-- AI Avatar -->
+                    <div class="ai-avatar-container">
+                        <div class="voice-rings" id="voiceRings">
+                            <div class="voice-ring"></div>
+                            <div class="voice-ring"></div>
+                            <div class="voice-ring"></div>
+                        </div>
+                        <div class="ai-avatar" id="aiAvatar">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                                <path d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"/>
+                            </svg>
+                        </div>
+                    </div>
+
+                    <!-- Call Info -->
+                    <div class="call-info">
+                        <h2>RICSA AI</h2>
+                        <p class="subtitle">AI Sales Executive — Riffa Cars</p>
+                    </div>
+
+                    <div class="call-timer" id="callTimer">00:00</div>
+                    <div class="call-status-text" id="callStatus">Tap the button to start a voice call</div>
+
+                    <!-- Waveform -->
+                    <div class="waveform-container" id="waveformContainer">
+                        <canvas class="waveform-canvas" id="waveformCanvas"></canvas>
+                    </div>
+
+                    <!-- Controls -->
+                    <div class="call-controls">
+                        <button class="call-btn call-btn-mute" id="btnMute" data-tooltip="Mute" onclick="toggleMute()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 01-3-3V4.5a3 3 0 116 0v8.25a3 3 0 01-3 3z"/>
+                            </svg>
+                        </button>
+                        <button class="call-btn call-btn-start" id="btnStart" data-tooltip="Start Call" onclick="startCall()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/>
+                            </svg>
+                        </button>
+                        <button class="call-btn call-btn-end" id="btnEnd" data-tooltip="End Call" onclick="endCall()">
+                            <svg viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M1.5 4.5a3 3 0 013-3h1.372c.86 0 1.61.586 1.819 1.42l1.105 4.423a1.875 1.875 0 01-.694 1.955l-1.293.97c-.135.101-.164.249-.126.352a11.285 11.285 0 006.697 6.697c.103.038.25.009.352-.126l.97-1.293a1.875 1.875 0 011.955-.694l4.423 1.105c.834.209 1.42.959 1.42 1.82V19.5a3 3 0 01-3 3h-2.25C8.552 22.5 1.5 15.448 1.5 6.75V4.5z"/>
+                                <line x1="3" y1="3" x2="21" y2="21" stroke="white" stroke-width="2.5"/>
+                            </svg>
+                        </button>
+                        <button class="call-btn call-btn-speaker" id="btnSpeaker" data-tooltip="Speaker On" onclick="toggleSpeaker()">
+                            <svg class="speaker-on-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M19.114 5.636a9 9 0 010 12.728M16.463 8.288a5.25 5.25 0 010 7.424M6.75 8.25l4.72-4.72a.75.75 0 011.28.53v15.88a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z"/>
+                            </svg>
+                            <svg class="speaker-off-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none">
+                                <path d="M17.25 9.75L19.5 12m0 0l2.25 2.25M19.5 12l2.25-2.25M19.5 12l-2.25 2.25m-10.5-6l4.72-4.72a.75.75 0 011.28.531V19.94a.75.75 0 01-1.28.53l-4.72-4.72H4.51c-.88 0-1.704-.507-1.938-1.354A9.01 9.01 0 012.25 12c0-.83.112-1.633.322-2.396C2.806 8.756 3.63 8.25 4.51 8.25H6.75z"/>
+                            </svg>
+                        </button>
+                    </div>
+
+                    <!-- Live Transcript -->
+                    <div class="live-transcript" id="liveTranscript"></div>
+                </div>
+            </div>
+
+            <!-- ─── Sidebar ─── -->
+            <div class="sidebar">
+                <div class="sidebar-tabs">
+                    <button class="sidebar-tab active" data-tab="history" onclick="switchTab('history')">Call History</button>
+                    <button class="sidebar-tab" data-tab="info" onclick="switchTab('info')">Showroom Info</button>
+                    <button class="sidebar-tab" data-tab="embed" onclick="switchTab('embed')">Embed</button>
+                </div>
+                <div class="sidebar-content">
+                    <!-- History Tab -->
+                    <div class="tab-panel active" id="tab-history">
+                        <div id="callLogList">
+                            <div class="empty-state">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                                    <path d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/>
+                                </svg>
+                                <p>No call history yet</p>
+                                <p style="font-size:12px; margin-top:4px; color: var(--text-muted);">Start a voice call to see logs here</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Info Tab -->
+                    <div class="tab-panel" id="tab-info">
+                        <div class="info-card">
+                            <h4>Manama Branch</h4>
+                            <p>Near American Mission Hospital, Opposite 24Hrs Al Jazira Supermarket, Near Kannada Club, Road No 716, Manama, Bahrain</p>
+                            <div class="phone">📞 +973 3360 5575</div>
+                            <div class="phone">📞 +973 3366 5881</div>
+                        </div>
+                        <div class="info-card">
+                            <h4>Muharraq Branch</h4>
+                            <p>Near Al Hilal Hospital, Next to Jasmis Cafe, Sheikh Salman Road, Muharraq</p>
+                            <div class="phone">📞 +973 3358 6758</div>
+                        </div>
+                        <div class="info-card">
+                            <h4>About Riffa Cars</h4>
+                            <p>Bahrain's most trusted multi-branded certified used car showroom with 8+ years of service.</p>
+                            <p>200+ quality-inspected cars under one roof.</p>
+                            <p>Services: Sell, Purchase, Exchange of Used Cars</p>
+                        </div>
+                        <div class="info-card">
+                            <h4>Connect With Us</h4>
+                            <p><a href="https://www.riffacars.com" target="_blank">🌐 www.riffacars.com</a></p>
+                            <p><a href="https://instagram.com/riffa_cars_showroom_" target="_blank">📸 @riffa_cars_showroom_</a></p>
+                        </div>
+                        <div class="info-card">
+                            <h4>Brands Available</h4>
+                            <p>Toyota, Nissan, Honda, Hyundai, Kia, Mitsubishi, Ford, Chevrolet, BMW, Mercedes-Benz, Audi, Lexus, Land Rover, Porsche and more.</p>
+                        </div>
+                    </div>
+
+                    <!-- Embed Tab -->
+                    <div class="tab-panel" id="tab-embed">
+                        <div class="info-card">
+                            <h4>Embed Widget</h4>
+                            <p>Add the RICSA AI voice receptionist to your website with a single script tag:</p>
+                        </div>
+                        <div class="embed-code" id="embedCode">&lt;script src="<span id="widgetUrl">YOUR_DOMAIN</span>/widget.js"&gt;&lt;/script&gt;</div>
+                        <button class="copy-btn" onclick="copyEmbedCode()">Copy Embed Code</button>
+                        <div class="info-card" style="margin-top: 12px;">
+                            <h4>Preview</h4>
+                            <p>The widget adds a floating call button to the bottom-right corner of any page. Customers can click it to start a voice conversation with RICSA AI.</p>
+                            <p style="margin-top:8px;"><a href="/embed-demo" target="_blank">View embed demo →</a></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══ Call Log Detail Modal ═══ -->
+    <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
+        <div class="modal">
+            <div class="modal-header">
+                <h3 id="modalTitle">Call Details</h3>
+                <button class="modal-close" onclick="closeModal()">✕</button>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+        </div>
+    </div>
+
+    <script src="/js/app.js"></script>
+</body>
+</html>

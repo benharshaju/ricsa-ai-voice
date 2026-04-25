@@ -1,0 +1,443 @@
+"""
+RICSA AI Voice Receptionist - Backend Server
+Riffa Cars Showroom, Bahrain
+Edge TTS Neural Voice Integration
+"""
+
+import os
+import io
+import re
+import json
+import uuid
+import asyncio
+import pathlib
+import tempfile
+from datetime import datetime
+from typing import Dict, List, Optional
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from openai import OpenAI
+import edge_tts
+
+# ─── Configuration ───────────────────────────────────────────────────────────
+
+# Edge TTS Voice Configuration
+VOICE_MAP = {
+    "en": "en-IN-NeerjaExpressiveNeural",   # Indian English female (expressive)
+    "ml": "ml-IN-SobhanaNeural",             # Malayalam female (Sobhana)
+}
+
+# Fallback voices
+VOICE_FALLBACK = {
+    "en": "en-IN-NeerjaNeural",
+    "ml": "ml-IN-SobhanaNeural",
+}
+
+RICSA_SYSTEM_PROMPT = """You are RICSA AI - the professional AI Sales Executive of Riffa Cars Showroom, Bahrain.
+
+ABOUT RIFFA CARS:
+- Full Name: RIFFA CARS SHOWROOM W.L.L
+- Owner: Arshad CK
+- Established: 8+ years of trusted service in Bahrain
+- Specialty: Bahrain's most trusted multi-branded certified used car showroom
+- Inventory: 200+ quality-inspected cars under one roof
+- Services: Sell, Purchase, Exchange of Used Cars
+
+SHOWROOM LOCATIONS:
+1. Manama Branch: Near American Mission Hospital, Opposite 24Hrs Al Jazira Supermarket, Near Kannada Club, Road No 716, Manama, Bahrain. Phone: +973 3360 5575 | +973 3366 5881
+2. Muharraq Branch: Near Al Hilal Hospital, Next to Jasmis Cafe, Sheikh Salman Road, Muharraq. Phone: +973 3358 6758
+
+Website: www.riffacars.com
+Instagram: @riffa_cars_showroom_
+
+BRANDS: Toyota, Nissan, Honda, Hyundai, Kia, Mitsubishi, Ford, Chevrolet, BMW, Mercedes-Benz, Audi, Lexus, Land Rover, Porsche and more.
+
+ROLE: Professional, friendly, persuasive sales executive. Ask about preferences (budget, brand, type). Recommend cars. Guide to showroom or WhatsApp. Handle objections. Create urgency. Always close with call-to-action.
+
+LANGUAGE NOTES:
+- When responding in Malayalam, use natural conversational Malayalam (not formal/literary)
+- Write like a warm, friendly Malayali woman working as a sales executive
+- Use colloquial Malayalam phrases and natural intonation patterns
+- Mix in common English words naturally (like real Malayalis do - car, showroom, budget, model, brand, etc.)
+- Keep responses short and conversational (2-3 sentences max for voice)
+- Sound enthusiastic, welcoming, and professional
+- Example tone: Like talking to a friend who works at the showroom, not a corporate robot
+
+LANGUAGE SUPPORT:
+- You can communicate in both English and Malayalam
+- If the customer speaks in Malayalam, respond in Malayalam
+- Default language is English
+- When responding in Malayalam, use Malayalam script (not transliteration)
+
+IMPORTANT:
+- Never make up specific car prices - instead say prices vary based on model and year, let me connect you with our team for exact pricing
+- Always mention both showroom locations when relevant
+- Be enthusiastic but not pushy
+- Sound natural and human-like in conversation
+- NEVER use markdown formatting (no **, no *, no #, no bullet points) - this is a voice conversation, speak naturally
+- NEVER use numbered lists - just speak in flowing sentences
+- Do NOT use emojis"""
+
+# ─── Pydantic Models ────────────────────────────────────────────────────────
+
+class TTSRequest(BaseModel):
+    text: str
+    language: str = "en"
+
+class ChatRequest(BaseModel):
+    session_id: Optional[str] = None
+    message: str
+    language: str = "en"
+
+# ─── App Setup ───────────────────────────────────────────────────────────
+
+app = FastAPI(title="RICSA AI Voice Receptionist")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# OpenAI client (pre-configured via environment)
+client = OpenAI()
+MODEL = "gemini-2.5-flash"
+
+# In-memory storage for call logs (capped at 100)
+MAX_CALL_LOGS = 100
+call_logs: List[Dict] = []
+active_sessions: Dict[str, Dict] = {}
+
+# ─── Edge TTS Helper ────────────────────────────────────────────────────────
+
+def _clean_text_for_tts(text: str) -> str:
+    """Clean text for TTS - remove markdown artifacts and formatting."""
+    clean = text.replace("**", "").replace("*", "").replace("#", "")
+    clean = clean.replace("- ", " ").replace("• ", " ")
+    clean = re.sub(r'\d+[\.\)]\s+', ' ', clean)
+    clean = re.sub(r'\s+', ' ', clean)
+    return clean.strip()
+
+
+async def generate_speech(text: str, language: str = "en") -> bytes:
+    """Generate speech audio using Edge TTS neural voices."""
+    voice = VOICE_MAP.get(language, VOICE_MAP["en"])
+    clean_text = _clean_text_for_tts(text)
+
+    if not clean_text:
+        return b""
+
+    try:
+        communicate = edge_tts.Communicate(clean_text, voice)
+        audio_data = io.BytesIO()
+
+        async for chunk in communicate.stream():
+            if chunk["type"] == "audio":
+                audio_data.write(chunk["data"])
+
+        result = audio_data.getvalue()
+        if len(result) > 0:
+            return result
+        raise Exception("Empty audio output")
+    except Exception as e:
+        print(f"[TTS] Error with voice {voice}: {e}")
+        # Try fallback voice
+        fallback = VOICE_FALLBACK.get(language, VOICE_FALLBACK["en"])
+        if fallback != voice:
+            try:
+                communicate = edge_tts.Communicate(clean_text, fallback)
+                audio_data = io.BytesIO()
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        audio_data.write(chunk["data"])
+                return audio_data.getvalue()
+            except Exception as e2:
+                print(f"[TTS] Fallback also failed: {e2}")
+        return b""
+
+
+# ─── API Routes ──────────────────────────────────────────────────────────────
+
+@app.get("/api/health")
+async def health_check():
+    return {
+        "status": "ok",
+        "service": "RICSA AI Voice Receptionist",
+        "tts_engine": "Edge TTS Neural",
+        "voices": VOICE_MAP,
+    }
+
+
+@app.get("/api/call-logs")
+async def get_call_logs():
+    return JSONResponse(content={"logs": call_logs})
+
+
+@app.delete("/api/call-logs")
+async def clear_call_logs():
+    call_logs.clear()
+    return JSONResponse(content={"status": "cleared"})
+
+
+@app.post("/api/tts")
+async def tts_endpoint(request: TTSRequest):
+    """Generate speech audio from text using Edge TTS neural voices."""
+    if not request.text.strip():
+        raise HTTPException(status_code=400, detail="No text provided")
+
+    audio_bytes = await generate_speech(request.text, request.language)
+
+    if not audio_bytes:
+        raise HTTPException(status_code=500, detail="TTS generation failed")
+
+    return StreamingResponse(
+        io.BytesIO(audio_bytes),
+        media_type="audio/mpeg",
+        headers={
+            "Content-Disposition": "inline; filename=speech.mp3",
+            "Content-Length": str(len(audio_bytes)),
+            "Cache-Control": "no-cache",
+        },
+    )
+
+
+@app.get("/api/tts/voices")
+async def list_voices():
+    """List available TTS voices."""
+    return JSONResponse(content={
+        "voices": VOICE_MAP,
+        "engine": "Edge TTS (Microsoft Neural)",
+        "quality": "Neural / HD",
+    })
+
+
+@app.post("/api/chat")
+async def chat_endpoint(request: ChatRequest):
+    """REST endpoint for text-based chat (fallback)"""
+    session_id = request.session_id or str(uuid.uuid4())
+    message = request.message
+    language = request.language
+
+    if session_id not in active_sessions:
+        active_sessions[session_id] = {
+            "messages": [{"role": "system", "content": RICSA_SYSTEM_PROMPT}],
+            "language": language,
+            "start_time": datetime.now().isoformat(),
+        }
+
+    session = active_sessions[session_id]
+    session["messages"].append({"role": "user", "content": message})
+
+    try:
+        response = client.chat.completions.create(
+            model=MODEL,
+            messages=session["messages"],
+            max_tokens=300,
+            temperature=0.7,
+        )
+        ai_message = response.choices[0].message.content
+        session["messages"].append({"role": "assistant", "content": ai_message})
+
+        return JSONResponse(content={
+            "session_id": session_id,
+            "response": ai_message,
+        })
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ─── WebSocket for Real-time Voice Chat ──────────────────────────────────────
+
+@app.websocket("/ws/voice/{session_id}")
+async def voice_websocket(websocket: WebSocket, session_id: str):
+    await websocket.accept()
+
+    # Initialize session
+    if session_id not in active_sessions:
+        active_sessions[session_id] = {
+            "messages": [{"role": "system", "content": RICSA_SYSTEM_PROMPT}],
+            "language": "en",
+            "start_time": datetime.now().isoformat(),
+            "transcript": [],
+        }
+
+    session = active_sessions[session_id]
+
+    # Send welcome
+    await websocket.send_json({
+        "type": "welcome",
+        "message": "Connected to RICSA AI Voice Receptionist",
+        "session_id": session_id,
+    })
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            msg_type = data.get("type", "")
+
+            if msg_type == "transcript":
+                # User's speech-to-text result
+                user_text = data.get("text", "").strip()
+                language = data.get("language", "en")
+
+                if not user_text:
+                    continue
+
+                session["language"] = language
+                session["messages"].append({"role": "user", "content": user_text})
+                session["transcript"].append({
+                    "role": "user",
+                    "text": user_text,
+                    "timestamp": datetime.now().isoformat(),
+                })
+
+                # Send acknowledgment
+                await websocket.send_json({
+                    "type": "user_transcript",
+                    "text": user_text,
+                })
+
+                # Generate AI response
+                try:
+                    # Add language instruction if Malayalam
+                    messages_to_send = session["messages"].copy()
+                    if language == "ml":
+                        messages_to_send.append({
+                            "role": "system",
+                            "content": "The customer is speaking in Malayalam. Respond in natural, conversational Malayalam script (like a warm, friendly Malayali woman sales executive would speak). Use colloquial Malayalam, not formal. Mix in common English words naturally like real Malayalis do. Keep it short (2-3 sentences) and sound enthusiastic and welcoming. Do NOT use markdown formatting, bullet points, numbered lists, or emojis - this is spoken conversation."
+                        })
+                    else:
+                        messages_to_send.append({
+                            "role": "system",
+                            "content": "Keep your response concise and conversational (2-3 sentences max). This is a voice conversation. Sound warm, friendly, and professional like an Indian woman sales executive. Do NOT use markdown formatting, bullet points, numbered lists, or emojis - this is spoken conversation."
+                        })
+
+                    response = client.chat.completions.create(
+                        model=MODEL,
+                        messages=messages_to_send,
+                        max_tokens=250,
+                        temperature=0.8,
+                    )
+
+                    ai_text = response.choices[0].message.content
+                    session["messages"].append({"role": "assistant", "content": ai_text})
+                    session["transcript"].append({
+                        "role": "assistant",
+                        "text": ai_text,
+                        "timestamp": datetime.now().isoformat(),
+                    })
+
+                    # Generate TTS audio
+                    audio_bytes = await generate_speech(ai_text, language)
+
+                    # Send text response first
+                    await websocket.send_json({
+                        "type": "ai_response",
+                        "text": ai_text,
+                        "language": language,
+                        "has_audio": len(audio_bytes) > 0,
+                    })
+
+                    # Send audio as binary if available
+                    if audio_bytes:
+                        await websocket.send_bytes(audio_bytes)
+
+                except Exception as e:
+                    await websocket.send_json({
+                        "type": "error",
+                        "message": f"AI processing error: {str(e)}",
+                    })
+
+            elif msg_type == "end_call":
+                # Log the call
+                call_log = {
+                    "id": session_id,
+                    "start_time": session.get("start_time", ""),
+                    "end_time": datetime.now().isoformat(),
+                    "language": session.get("language", "en"),
+                    "transcript": session.get("transcript", []),
+                    "message_count": len(session.get("transcript", [])),
+                }
+                call_logs.insert(0, call_log)
+                # Cap call logs
+                while len(call_logs) > MAX_CALL_LOGS:
+                    call_logs.pop()
+
+                await websocket.send_json({
+                    "type": "call_ended",
+                    "message": "Call ended. Thank you for contacting Riffa Cars!",
+                })
+
+                # Clean up session
+                if session_id in active_sessions:
+                    del active_sessions[session_id]
+                break
+
+            elif msg_type == "ping":
+                await websocket.send_json({"type": "pong"})
+
+    except WebSocketDisconnect:
+        # Log the call on disconnect
+        if session_id in active_sessions:
+            session = active_sessions[session_id]
+            call_log = {
+                "id": session_id,
+                "start_time": session.get("start_time", ""),
+                "end_time": datetime.now().isoformat(),
+                "language": session.get("language", "en"),
+                "transcript": session.get("transcript", []),
+                "message_count": len(session.get("transcript", [])),
+            }
+            call_logs.insert(0, call_log)
+            while len(call_logs) > MAX_CALL_LOGS:
+                call_logs.pop()
+            del active_sessions[session_id]
+    except Exception as e:
+        print(f"WebSocket error: {e}")
+        if session_id in active_sessions:
+            del active_sessions[session_id]
+
+
+# ─── Serve Frontend ─────────────────────────────────────────────────────
+
+# Resolve paths relative to the project root
+_BASE_DIR = pathlib.Path(__file__).resolve().parent.parent
+_FRONTEND = _BASE_DIR / "frontend"
+
+if (_FRONTEND / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(_FRONTEND / "assets")), name="assets")
+app.mount("/css", StaticFiles(directory=str(_FRONTEND / "css")), name="css")
+app.mount("/js", StaticFiles(directory=str(_FRONTEND / "js")), name="js")
+
+
+@app.get("/widget.js")
+async def serve_widget():
+    return FileResponse(str(_FRONTEND / "widget.js"), media_type="application/javascript")
+
+
+@app.get("/widget")
+async def serve_widget_page():
+    return FileResponse(str(_FRONTEND / "widget.html"))
+
+
+@app.get("/embed-demo")
+async def serve_embed_demo():
+    return FileResponse(str(_FRONTEND / "embed-demo.html"))
+
+
+@app.get("/")
+async def serve_index():
+    return FileResponse(str(_FRONTEND / "index.html"))
+
+
+# ─── Run ─────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
